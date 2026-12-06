@@ -6,9 +6,10 @@ Usage: novacfg.py <config.toml> <output-dir>
 
 Generates in <output-dir>:
   config.mk        make variables (addresses, NOVA board/cmdline, QEMU hints)
-  vmm_config.h     #defines for the NOVA root task (VMM)
-  guest_config.h   #defines for the FreeRTOS guest
+  vmm_config.h     #defines for the NOVA root task (VMM), incl. one entry per VM
+  <vm>/guest_config.h  #defines for each FreeRTOS guest
   boot_config.h    #defines for the boot shim
+  boot_guests.inc  guest image table for the boot shim
 """
 
 import os
@@ -38,7 +39,6 @@ PHYS_GICV = 0xF9060000           # GIC-400 GICV page 0 (page 1 aliased at +0x100
 NOVA_SPAN = 64 * MiB             # NOVA image + kernel memory, from its linker script
 NOVA_ALIGN = 16 * MiB            # ALIGNMENT_NOVA
 IMAGE_RESERVE = 16 * MiB         # upper bound reserved for the boot image
-GUEST_HDR = 128                  # Mobius guest image header (tools/mkguestimg.py)
 
 SUPPORTED_BOARDS = ("xilinx_zynq_zcu102",)
 
@@ -117,6 +117,39 @@ def overlap(a, asz, b, bsz):
     return a < b + bsz and b < a + asz
 
 
+def load_vm(vm, where, idx, image_default):
+    """Parse one [[vm]] entry."""
+    known(vm, where, ("name", "cpu", "priority", "budget_ms", "app", "image_addr", "memory", "console", "freertos"))
+    v = {}
+    v["name"] = string(need(vm, "name", where), f"{where}.name")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,23}", v["name"]):
+        raise ConfigError(f"{where}.name must be 1-23 chars of [A-Za-z0-9_.-]")
+    v["cpu"] = integer(need(vm, "cpu", where), f"{where}.cpu")
+    v["prio"] = integer(vm.get("priority", 64), f"{where}.priority")
+    v["budget"] = integer(vm.get("budget_ms", 10), f"{where}.budget_ms")
+    v["app"] = string(vm.get("app", "guest/app"), f"{where}.app").rstrip("/")
+    v["image_addr"] = addr(vm.get("image_addr", image_default), f"{where}.image_addr")
+
+    mem = table(vm, "memory", where, required=True)
+    known(mem, f"{where}.memory", ("phys_base", "size", "guest_base"))
+    v["phys"] = addr(need(mem, "phys_base", f"{where}.memory"), f"{where}.memory.phys_base")
+    v["size"] = size(need(mem, "size", f"{where}.memory"), f"{where}.memory.size")
+    v["gpa"] = addr(mem.get("guest_base", v["phys"]), f"{where}.memory.guest_base")
+
+    con = table(vm, "console", where, required=True)
+    known(con, f"{where}.console", ("guest_addr", "backend", "prefix"))
+    v["con_gpa"] = addr(con.get("guest_addr", 0xFF000000), f"{where}.console.guest_addr")
+    v["con_backend"] = string(con.get("backend", "uart0"), f"{where}.console.backend")
+    v["con_prefix"] = boolean(con.get("prefix", True), f"{where}.console.prefix")
+
+    frt = table(vm, "freertos", where)
+    known(frt, f"{where}.freertos", ("tick_hz", "heap_size"))
+    v["tick_hz"] = integer(frt.get("tick_hz", 100), f"{where}.freertos.tick_hz")
+    v["heap"] = size(frt.get("heap_size", "256K"), f"{where}.freertos.heap_size")
+    v["where"] = f"vm '{v['name']}'"
+    return v
+
+
 def load(path):
     with open(path, "rb") as f:
         cfg = tomllib.load(f)
@@ -126,12 +159,10 @@ def load(path):
     nova = table(cfg, "nova", "")
     boot = table(cfg, "boot", "")
     vmm = table(cfg, "vmm", "")
-    vm = table(cfg, "vm", "", required=True)
     known(plat, "platform", ("board", "cpus", "ram"))
     known(nova, "nova", ("load_addr", "cmdline"))
     known(boot, "boot", ("image_addr", "guest_addr"))
     known(vmm, "vmm", ("console",))
-    known(vm, "vm", ("name", "cpu", "priority", "budget_ms", "memory", "console", "freertos"))
 
     c = {}
     c["board"] = string(need(plat, "board", "platform"), "platform.board")
@@ -150,35 +181,30 @@ def load(path):
     c["nova_addr"] = addr(nova.get("load_addr", 0x7C000000), "nova.load_addr")
     c["nova_cmdline"] = string(nova.get("cmdline", ""), "nova.cmdline")
     c["image_addr"] = addr(boot.get("image_addr", 0x10000000), "boot.image_addr")
-    c["guest_addr"] = addr(boot.get("guest_addr", 0x11000000), "boot.guest_addr")
 
     c["vmm_console"] = string(vmm.get("console", "uart0"), "vmm.console")
     if c["vmm_console"] not in list(UARTS) + ["none"]:
         raise ConfigError("vmm.console must be uart0, uart1 or none")
 
-    c["name"] = string(need(vm, "name", "vm"), "vm.name")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,23}", c["name"]):
-        raise ConfigError("vm.name must be 1-23 chars of [A-Za-z0-9_.-]")
-    c["cpu"] = integer(need(vm, "cpu", "vm"), "vm.cpu")
-    c["prio"] = integer(vm.get("priority", 64), "vm.priority")
-    c["budget"] = integer(vm.get("budget_ms", 10), "vm.budget_ms")
+    # VMs: [[vm]] (one table per VM), or a single [vm] table (older configs)
+    if "vm" not in cfg:
+        raise ConfigError("missing required table [[vm]]")
+    vms = cfg["vm"]
+    single = isinstance(vms, dict)
+    if single:
+        vms = [vms]
+    if not isinstance(vms, list) or not vms or not all(isinstance(v, dict) for v in vms):
+        raise ConfigError("'vm' must be one or more [[vm]] tables")
+    if "guest_addr" in boot and not single:
+        raise ConfigError("boot.guest_addr only applies to a single [vm]; give each [[vm]] its own image_addr")
+    guest_addr = addr(boot.get("guest_addr", 0x11000000), "boot.guest_addr")
 
-    mem = table(vm, "memory", "vm", required=True)
-    known(mem, "vm.memory", ("phys_base", "size", "guest_base"))
-    c["phys"] = addr(need(mem, "phys_base", "vm.memory"), "vm.memory.phys_base")
-    c["size"] = size(need(mem, "size", "vm.memory"), "vm.memory.size")
-    c["gpa"] = addr(mem.get("guest_base", c["phys"]), "vm.memory.guest_base")
-
-    con = table(vm, "console", "vm", required=True)
-    known(con, "vm.console", ("guest_addr", "backend", "prefix"))
-    c["con_gpa"] = addr(con.get("guest_addr", 0xFF000000), "vm.console.guest_addr")
-    c["con_backend"] = string(con.get("backend", "uart0"), "vm.console.backend")
-    c["con_prefix"] = boolean(con.get("prefix", True), "vm.console.prefix")
-
-    frt = table(vm, "freertos", "vm")
-    known(frt, "vm.freertos", ("tick_hz", "heap_size"))
-    c["tick_hz"] = integer(frt.get("tick_hz", 100), "vm.freertos.tick_hz")
-    c["heap"] = size(frt.get("heap_size", "256K"), "vm.freertos.heap_size")
+    c["vms"] = []
+    next_image = guest_addr
+    for i, vm in enumerate(vms):
+        v = load_vm(vm, "vm" if single else f"vm[{i}]", i, next_image)
+        c["vms"].append(v)
+        next_image = (v["image_addr"] + v["size"] + 2 * MiB - 1) & ~(2 * MiB - 1)   # default: pack after this one
 
     validate(c)
     return c
@@ -186,43 +212,68 @@ def load(path):
 
 def validate(c):
     page = 4096
-    if not 0 <= c["cpu"] < c["cpus"]:
-        raise ConfigError(f"vm.cpu {c['cpu']} out of range (0..{c['cpus'] - 1})")
-    if not 1 <= c["prio"] <= 126:
-        raise ConfigError("vm.priority must be 1..126 (127 is reserved for the root task)")
-    if not 1 <= c["budget"] <= 0xFFFF:
-        raise ConfigError("vm.budget_ms must be 1..65535")
     if c["nova_addr"] % NOVA_ALIGN:
         raise ConfigError("nova.load_addr must be 16 MiB aligned")
     if c["image_addr"] % (2 * MiB):
         raise ConfigError("boot.image_addr must be 2 MiB aligned (U-Boot 'booti' moves the image otherwise)")
-    if c["guest_addr"] % page:
-        raise ConfigError("boot.guest_addr must be 4 KiB aligned")
-    for k in ("phys", "gpa", "size"):
-        if c[k] % (2 * MiB):
-            raise ConfigError(f"vm.memory.{ {'phys': 'phys_base', 'gpa': 'guest_base', 'size': 'size'}[k] } must be 2 MiB aligned")
-    if c["size"] < 2 * MiB:
-        raise ConfigError("vm.memory.size must be at least 2 MiB")
-    if c["phys"] + c["size"] > 1 << 32 or c["gpa"] + c["size"] > 1 << 32:
-        raise ConfigError("guest RAM must lie below 4 GiB (guest page tables cover a 32-bit space)")
-    if c["con_gpa"] % page:
-        raise ConfigError("vm.console.guest_addr must be 4 KiB aligned")
-    if c["con_backend"] not in UARTS:
-        raise ConfigError("vm.console.backend must be uart0 or uart1")
-    if not 1 <= c["tick_hz"] <= 1000:
-        raise ConfigError("vm.freertos.tick_hz must be 1..1000")
-    if c["heap"] + 1 * MiB > c["size"]:
-        raise ConfigError("vm.freertos.heap_size leaves less than 1 MiB of guest RAM for code/stacks")
+    if len(c["vms"]) > c["cpus"]:
+        raise ConfigError(f"{len(c['vms'])} VMs but only {c['cpus']} cores (each VM needs its own core)")
 
+    names, cores = {}, {}
+    for v in c["vms"]:
+        w = v["where"]
+        if v["name"] in names:
+            raise ConfigError(f"two VMs are named '{v['name']}'")
+        names[v["name"]] = v
+        if not 0 <= v["cpu"] < c["cpus"]:
+            raise ConfigError(f"{w}: cpu {v['cpu']} out of range (0..{c['cpus'] - 1})")
+        if v["cpu"] in cores:
+            raise ConfigError(f"{w} and vm '{cores[v['cpu']]}' are both on core {v['cpu']}: "
+                              "each VM needs its own core (core sharing is not supported yet)")
+        cores[v["cpu"]] = v["name"]
+        if not 1 <= v["prio"] <= 126:
+            raise ConfigError(f"{w}: priority must be 1..126 (127 is reserved for the root task)")
+        if not 1 <= v["budget"] <= 0xFFFF:
+            raise ConfigError(f"{w}: budget_ms must be 1..65535")
+        if not os.path.isdir(v["app"]) or not any(f.endswith(".c") for f in os.listdir(v["app"])):
+            raise ConfigError(f"{w}: app directory '{v['app']}' does not exist or has no .c files")
+        if v["image_addr"] % page:
+            raise ConfigError(f"{w}: image_addr must be 4 KiB aligned")
+        for k, key in (("phys", "phys_base"), ("gpa", "guest_base"), ("size", "size")):
+            if v[k] % (2 * MiB):
+                raise ConfigError(f"{w}: memory.{key} must be 2 MiB aligned")
+        if v["size"] < 2 * MiB:
+            raise ConfigError(f"{w}: memory.size must be at least 2 MiB")
+        if v["phys"] + v["size"] > 1 << 32 or v["gpa"] + v["size"] > 1 << 32:
+            raise ConfigError(f"{w}: guest RAM must lie below 4 GiB (guest page tables cover a 32-bit space)")
+        if v["con_gpa"] % page:
+            raise ConfigError(f"{w}: console.guest_addr must be 4 KiB aligned")
+        if v["con_backend"] not in UARTS:
+            raise ConfigError(f"{w}: console.backend must be uart0 or uart1")
+        if not 1 <= v["tick_hz"] <= 1000:
+            raise ConfigError(f"{w}: freertos.tick_hz must be 1..1000")
+        if v["heap"] + 1 * MiB > v["size"]:
+            raise ConfigError(f"{w}: freertos.heap_size leaves less than 1 MiB of guest RAM for code/stacks")
+
+        # Guest-physical layout: RAM must not collide with emulated devices
+        gdev = [("virtual UART", v["con_gpa"], page), ("vGICD", GUEST_GICD, 0x10000), ("vGICC", GUEST_GICC, 0x2000)]
+        for name, base, sz in gdev:
+            if overlap(base, sz, v["gpa"], v["size"]):
+                raise ConfigError(f"{w}: guest RAM overlaps the guest {name} at {base:#x}")
+        if overlap(v["con_gpa"], page, GUEST_GICD, 0x20000):
+            raise ConfigError(f"{w}: console.guest_addr collides with the guest GIC")
+
+    # Host-physical layout: nothing may overlap, everything inside RAM
     def in_ram(base, sz):
         return any(b <= base and base + sz <= b + s for b, s in c["ram"])
 
     regions = [
         ("NOVA (nova.load_addr + 64 MiB)", c["nova_addr"], NOVA_SPAN),
         ("boot image (boot.image_addr + 16 MiB reserve)", c["image_addr"], IMAGE_RESERVE),
-        ("guest RAM (vm.memory)", c["phys"], c["size"]),
-        ("guest image (boot.guest_addr + header + vm.memory.size)", c["guest_addr"], GUEST_HDR + c["size"]),
     ]
+    for v in c["vms"]:
+        regions.append((f"{v['where']} RAM (memory.phys_base + size)", v["phys"], v["size"]))
+        regions.append((f"{v['where']} image (image_addr + memory.size)", v["image_addr"], v["size"]))
     for name, base, sz in regions:
         if not in_ram(base, sz):
             raise ConfigError(f"{name} [{base:#x}-{base + sz:#x}) is not inside platform.ram")
@@ -232,14 +283,6 @@ def validate(c):
             if overlap(a[1], a[2], b[1], b[2]):
                 raise ConfigError(f"{a[0]} overlaps {b[0]}")
 
-    # Guest-physical layout: RAM must not collide with emulated devices
-    gdev = [("virtual UART", c["con_gpa"], page), ("vGICD", GUEST_GICD, 0x10000), ("vGICC", GUEST_GICC, 0x2000)]
-    for name, base, sz in gdev:
-        if overlap(base, sz, c["gpa"], c["size"]):
-            raise ConfigError(f"guest RAM overlaps the guest {name} at {base:#x}")
-    if overlap(c["con_gpa"], page, GUEST_GICD, 0x20000):
-        raise ConfigError("vm.console.guest_addr collides with the guest GIC")
-
 
 def emit(c, out):
     os.makedirs(out, exist_ok=True)
@@ -247,72 +290,88 @@ def emit(c, out):
 
     def w(name, text):
         p = os.path.join(out, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
         old = open(p).read() if os.path.exists(p) else None
         if old != text:                      # keep timestamps stable for make
             with open(p, "w") as f:
                 f.write(text)
 
-    vmm = hdr + f"""#define CFG_VM_NAME             "{c['name']}"
-#define CFG_VM_CPU              {c['cpu']}
-#define CFG_VM_PRIO             {c['prio']}
-#define CFG_VM_BUDGET_MS        {c['budget']}
-#define CFG_VM_RAM_PHYS         {c['phys']:#x}UL
-#define CFG_VM_RAM_GPA          {c['gpa']:#x}UL
-#define CFG_VM_RAM_SIZE         {c['size']:#x}UL
-#define CFG_VM_CON_GPA          {c['con_gpa']:#x}UL
-#define CFG_VM_CON_PHYS         {UARTS[c['con_backend']]:#x}UL
-#define CFG_VM_CON_NAME         "{c['con_backend']}"
-#define CFG_VM_CON_PREFIX       {int(c['con_prefix'])}
-#define CFG_VM_GICD_GPA         {GUEST_GICD:#x}UL
+    # VMM: global platform values plus one initializer per VM (struct vm_cfg in vmm/main.c)
+    vms_init = ""
+    for v in c["vms"]:
+        vms_init += (f"    {{ .name = \"{v['name']}\", .cpu = {v['cpu']}, .prio = {v['prio']}, "
+                     f".budget_ms = {v['budget']}, \\\n"
+                     f"      .ram_phys = {v['phys']:#x}UL, .ram_gpa = {v['gpa']:#x}UL, .ram_size = {v['size']:#x}UL, \\\n"
+                     f"      .con_gpa = {v['con_gpa']:#x}UL, .con_phys = {UARTS[v['con_backend']]:#x}UL, "
+                     f".con_name = \"{v['con_backend']}\", .con_prefix = {int(v['con_prefix'])}, \\\n"
+                     f"      .image_phys = {v['image_addr']:#x}UL, .image_max = {v['size']:#x}UL }}, \\\n")
+    vmm = hdr + f"""#define CFG_VM_GICD_GPA         {GUEST_GICD:#x}UL
 #define CFG_VM_GICC_GPA         {GUEST_GICC:#x}UL
 #define CFG_PHYS_GICV           {PHYS_GICV:#x}UL
 #define CFG_VMM_CON_PHYS        {UARTS.get(c['vmm_console'], 0):#x}UL
 #define CFG_VMM_CON_NAME        "{c['vmm_console']}"
 #define CFG_NOVA_PHYS           {c['nova_addr']:#x}UL
 #define CFG_BOOT_IMAGE_PHYS     {c['image_addr']:#x}UL
-#define CFG_BOOT_GUEST_PHYS     {c['guest_addr']:#x}UL
-#define CFG_GUEST_IMG_MAX       {GUEST_HDR + c['size']:#x}UL
+
+#define CFG_VM_COUNT            {len(c['vms'])}
+#ifndef __ASSEMBLER__
+#define CFG_VMS {{ \\
+{vms_init}}}
+#endif
 """
-    guest = hdr + f"""#define CFG_VM_NAME             "{c['name']}"
-#define CFG_VM_CPU              {c['cpu']}
-#define CFG_RAM_BASE            {c['gpa']:#x}
-#define CFG_RAM_SIZE            {c['size']:#x}
-#define CFG_RAM_PHYS            {c['phys']:#x}
-#define CFG_UART_BASE           {c['con_gpa']:#x}
-#define CFG_CONSOLE_BACKEND     "{c['con_backend']}"
+    w("vmm_config.h", vmm)
+
+    for v in c["vms"]:
+        w(os.path.join(v["name"], "guest_config.h"), hdr + f"""#define CFG_VM_NAME             "{v['name']}"
+#define CFG_VM_CPU              {v['cpu']}
+#define CFG_RAM_BASE            {v['gpa']:#x}
+#define CFG_RAM_SIZE            {v['size']:#x}
+#define CFG_RAM_PHYS            {v['phys']:#x}
+#define CFG_UART_BASE           {v['con_gpa']:#x}
+#define CFG_CONSOLE_BACKEND     "{v['con_backend']}"
 #define CFG_GICD_BASE           {GUEST_GICD:#x}
 #define CFG_GICC_BASE           {GUEST_GICC:#x}
-#define CFG_TICK_HZ             {c['tick_hz']}
-#define CFG_HEAP_SIZE           {c['heap']:#x}
-"""
+#define CFG_TICK_HZ             {v['tick_hz']}
+#define CFG_HEAP_SIZE           {v['heap']:#x}
+""")
+
     cmd = c["nova_cmdline"].replace('"', "")
     mk = f"""# Generated by tools/novacfg.py - do not edit
 BOARD           := {c['board']}
 NOVA_PHYS       := {c['nova_addr']:#x}
 BOOT_IMAGE_PHYS := {c['image_addr']:#x}
-BOOT_GUEST_PHYS := {c['guest_addr']:#x}
 NOVA_CMDLINE    := {cmd}
-VM_CPU          := {c['cpu']}
 QEMU_SMP        := {c['cpus']}
+VMS             := {' '.join(v['name'] for v in c['vms'])}
 """
+    for v in c["vms"]:
+        mk += f"VM_{v['name']}_APP := {v['app']}\nVM_{v['name']}_IMAGE_ADDR := {v['image_addr']:#x}\n"
+    w("config.mk", mk)
+
     boot = hdr + f"""#define CFG_NOVA_PHYS           {c['nova_addr']:#x}
 #define CFG_BOOT_IMAGE_PHYS     {c['image_addr']:#x}
-#define CFG_BOOT_GUEST_PHYS     {c['guest_addr']:#x}
-#define CFG_GUEST_IMG_MAX       {GUEST_HDR + c['size']:#x}
 #define CFG_NOVA_CMDLINE        "{cmd}"
 #define CFG_NOVA_HAS_CMDLINE    {int(bool(cmd.strip()))}
 """
     w("boot_config.h", boot)
-    w("vmm_config.h", vmm)
-    w("guest_config.h", guest)
-    w("config.mk", mk)
+
+    # Boot shim: table of guest images to check (address, max size, message if missing)
+    inc = "/* Generated by tools/novacfg.py - do not edit */\n                .balign 8\nguest_table:\n"
+    for i, v in enumerate(c["vms"]):
+        inc += f"                .quad   {v['image_addr']:#x}, {v['size']:#x}, msg_guest{i}\n"
+    inc += "guest_table_end:\n"
+    for i, v in enumerate(c["vms"]):
+        inc += (f"msg_guest{i}:     .ascii  \"\\r\\nmobius: no guest image for VM '{v['name']}' at {v['image_addr']:#x}. Load it first:\\r\\n\"\n"
+                f"                .asciz  \"mobius:   fatload mmc 0 {v['image_addr']:#x} {v['name']}.img\\r\\n\"\n")
+    w("boot_guests.inc", inc)
 
 
 def summary(c):
-    print(f"novacfg: board={c['board']}  NOVA@{c['nova_addr']:#x}  image@{c['image_addr']:#x}  guest image@{c['guest_addr']:#x}")
-    print(f"novacfg: VM '{c['name']}': core {c['cpu']}, prio {c['prio']}, "
-          f"RAM {c['size'] // MiB} MiB phys {c['phys']:#x} -> guest {c['gpa']:#x}, "
-          f"console {c['con_backend']} (vUART @ {c['con_gpa']:#x}), tick {c['tick_hz']} Hz")
+    print(f"novacfg: board={c['board']}  NOVA@{c['nova_addr']:#x}  image@{c['image_addr']:#x}  VMs: {len(c['vms'])}")
+    for v in c["vms"]:
+        print(f"novacfg: VM '{v['name']}': core {v['cpu']}, prio {v['prio']}, app {v['app']}, "
+              f"RAM {v['size'] // MiB} MiB phys {v['phys']:#x} -> guest {v['gpa']:#x}, image@{v['image_addr']:#x}, "
+              f"console {v['con_backend']} (vUART @ {v['con_gpa']:#x}), tick {v['tick_hz']} Hz")
 
 
 def main():

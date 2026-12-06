@@ -1,20 +1,23 @@
 # Mobius — FreeRTOS on the NOVA microhypervisor (Xilinx ZCU102)
 
-Mobius runs a FreeRTOS partition running as a virtual machine on the NOVA microhypervisor
-(`NOVA/`, built with `BOARD=xilinx_zynq_zcu102`). The physical core, guest RAM,
-console and scheduling parameters come from one TOML file. The guest's console
-output goes through a virtual UART: every guest write traps into NOVA, which
-passes it to the VMM, which writes it to the physical UART named in the TOML file.
+Mobius runs one or more FreeRTOS partitions, each a virtual machine on its own
+physical core, on the NOVA microhypervisor (`NOVA/`, built with
+`BOARD=xilinx_zynq_zcu102`). The VMs, with their core, guest RAM, console,
+application and scheduling parameters, come from one TOML file (one `[[vm]]`
+table per VM). Each guest's console output goes through a virtual UART: every
+guest write traps into NOVA, which passes it to the VMM, which writes it to the
+physical UART named in the TOML file.
 
 ```
- ┌──────────────── core 0 ───────────────┐   ┌──────────── core N (vm.cpu) ─────────────┐
- │ root task / VMM  (EL0, NOVA root PD)   │   │ FreeRTOS guest (EL1, guest PD, 1 vCPU)    │
- │  builds the guest PD from the TOML,    │   │  tasks · queue · sw timer · idle=WFI      │
- │  then sleeps                           │   │  vUART @ 0xff000000   vGICD   GICV        │
- │                                        │   └──────┬───────────────┬───────────────┬────┘
- │ exit-handler EC (runs on core N) ◄─────┼── portal IPC: MMIO abort, WFI, vTimer, …  │
- │  vUART model ──► physical UART0/UART1  │          │               │               │
- └────────────────────────────────────────┘          ▼               ▼               ▼
+ ┌──────────────── core 0 ───────────────┐   ┌──────── core 1 (vm[0].cpu) ─────────┐
+ │ root task / VMM  (EL0, NOVA root PD)   │   │ FreeRTOS VM 'freertos0' (EL1, 1 vCPU)│
+ │  builds every guest PD from the TOML,  │   │  guest/app  · vUART · vGICD · GICV   │
+ │  then sleeps                           │   └──────────────────┬──────────────────┘
+ │                                        │   ┌──────── core 2 (vm[1].cpu) ─────────┐
+ │ one exit-handler EC per VM, on that    │   │ FreeRTOS VM 'freertos1' (EL1, 1 vCPU)│
+ │ VM's core ◄────────────────────────────┼───│  guest/app2 · vUART · vGICD · GICV   │
+ │  vUART models ──► physical UART0/UART1 │   └──────────────────┬──────────────────┘
+ └────────────────────────────────────────┘      portal IPC: MMIO abort, WFI, vTimer, …
  ┌────────────────────────── NOVA microhypervisor (EL2) ────────────────────────────────┐
  └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -32,8 +35,8 @@ In an existing clone without NOVA, run `git submodule update --init`. NOVA is
 built **unmodified** from that submodule with the compiler it requires (see
 [Toolchains](#toolchains)).
 
-The ready-to-boot images `build/sd/mobius.bin` and
-`build/sd/freertos-guest.img` are committed for anyone who wants to try the
+The ready-to-boot images of the default (one-VM) configuration,
+`build/sd/mobius.bin` and `build/sd/freertos0.img`, are committed for anyone who wants to try the
 board without building. Refresh them with `make bootbin` before committing a
 new version. `BOOT.BIN` is **not**
 committed. Build it locally with `make bootbin` (see "Booting on a ZCU102
@@ -137,25 +140,33 @@ make
 make qemu
 ```
 
-`make` produces two files:
+`make` produces one boot image plus one image per VM:
 
 | File | Contents | Loaded at |
 |---|---|---|
 | `build/mobius.bin` (and `.elf`) | boot shim, NOVA, and the root task (VMM) | `boot.image_addr` (0x10000000) |
-| `build/freertos-guest.img` | the FreeRTOS guest: a 128-byte header plus its flat binary | `boot.guest_addr` (0x11000000) |
+| `build/<vm name>.img`, e.g. `build/freertos0.img` | one FreeRTOS VM: a 128-byte header plus its flat binary | that VM's `image_addr` (0x11000000, 0x12000000, …) |
 
-The guest is a separate file, so it can be rebuilt and replaced without
-rebuilding NOVA or the VMM (`make guest` builds only the guest). Its header
+Each VM is a separate file, so it can be rebuilt and replaced without
+rebuilding NOVA or the VMM (`make guest` builds only the VM images). Its header
 records the memory layout the guest was built for: load address, RAM size
 and virtual UART address. The VMM refuses a guest built for a different
 layout and prints which setting differs. It also refuses a guest whose
-checksum doesn't match. Settings the guest keeps to itself, such as `tick_hz`
-and `heap_size`, can differ between guests.
+checksum doesn't match. A refused VM isn't started; the other VMs still are.
+Settings the guest keeps to itself, such as `tick_hz` and `heap_size`, can
+differ between builds.
 
-`make qemu` boots both files on QEMU's ZCU102 model with EL2 enabled; UART0 and
+`make qemu` boots everything on QEMU's ZCU102 model with EL2 enabled; UART0 and
 UART1 both print to the terminal (quit with `Ctrl-A x`). Use
 `make qemu QEMU_SECS=10` for a run with a time limit, and
-`make qemu QEMU_GUEST=path/to/freertos-guest.img` to run another guest build.
+`make qemu QEMU_IMG_<vm>=path/to/<vm>.img` to run another build of one VM's
+image, e.g. `QEMU_IMG_freertos1=other/freertos1.img`.
+
+Two VMs, one per core, each with its own application:
+
+```bash
+make CONFIG=config/zcu102-two-vms.toml BUILD=build-2vm qemu
+```
 
 To build from a different configuration:
 
@@ -163,33 +174,60 @@ To build from a different configuration:
 make CONFIG=config/my-partition.toml BUILD=build-my
 ```
 
-Expected output (default config):
+Expected output (two-VM config, shortened):
 
 ```
 NOVA Microhypervisor #ec4a879-0x0 (aarch64): ... [gcc 15.2.1]
 ...
+[vmm] NOVA root task / FreeRTOS VMM (ZCU102), 2 VM(s)
 [vmm] VM 'freertos0': core 1, prio 64, budget 10 ms, RAM 16 MiB @ phys 0x40000000 -> guest 0x40000000
-[vmm] VM 'freertos0': virtual console @ guest 0xff000000 -> uart0 (0xff000000)
-[vmm] vCPU of 'freertos0' started on core 1 at 0x40000000
+[vmm] VM 'freertos1': core 2, prio 64, budget 10 ms, RAM 16 MiB @ phys 0x42000000 -> guest 0x40000000
+[vmm] 2 of 2 VM(s) started
 [freertos0] FreeRTOS V10.6.1 guest 'freertos0' on the NOVA microhypervisor
+[freertos1] FreeRTOS V10.6.1 guest 'freertos1' (sensor demo) on the NOVA microhypervisor
 [freertos0]   physical core   : 1 (MPIDR_EL1=0x80000001, ...)
+[freertos1]   physical core   : 2 (MPIDR_EL1=0x80000002, configured: 2)
 [freertos0] heartbeat 1: ticks=100  counter-ms=999  free-heap=223696
-[freertos0] consumer: received message #4 from producer via queue
+[freertos1] report 1: 200 samples  min=2004  max=2603  avg=2301  (tick 2000)
 ```
 
-## Configuration (`config/zcu102-freertos.toml`)
+## Configuration (`config/*.toml`)
+
+`config/zcu102-freertos.toml` defines one VM; `config/zcu102-two-vms.toml`
+defines two. Each VM is a `[[vm]]` table, followed by its own `[vm.memory]`,
+`[vm.console]` and `[vm.freertos]` sub-tables:
+
+```toml
+[[vm]]
+name       = "freertos1"
+cpu        = 2                   # its own core
+app        = "guest/app2"        # its own application
+image_addr = 0x1200_0000         # build/freertos1.img is loaded here
+
+[vm.memory]
+phys_base  = 0x4200_0000
+size       = "16M"
+guest_base = 0x4000_0000         # each VM has its own guest-physical address space
+
+[vm.console]
+backend    = "uart0"             # VMs may share a UART: lines are prefixed "[name] "
+
+[vm.freertos]
+tick_hz    = 1000
+```
 
 | Key | Meaning |
 |---|---|
 | `platform.board` | NOVA `BOARD=` (only `xilinx_zynq_zcu102`) |
-| `platform.cpus`, `[[platform.ram]]` | cores present; DRAM banks that partitions may use (one `[[platform.ram]]` table per bank) |
+| `platform.cpus`, `[[platform.ram]]` | cores present; DRAM banks that VMs may use (one `[[platform.ram]]` table per bank) |
 | `nova.load_addr` | where the shim relocates NOVA (16 MiB aligned; NOVA claims 64 MiB) |
 | `nova.cmdline` | NOVA options, e.g. `nosmmu`, `nouart` |
-| `boot.image_addr` | load address of `mobius.bin` (2 MiB aligned) |
-| `boot.guest_addr` | load address of `freertos-guest.img` (4 KiB aligned; header + `vm.memory.size` reserved) |
+| `boot.image_addr` | load address of `mobius.bin` (2 MiB aligned; 16 MiB reserved) |
 | `vmm.console` | VMM log UART: `uart0`, `uart1` or `none` |
-| `vm.name` | partition name (used as the console prefix) |
-| `vm.cpu` | **physical core** the vCPU is pinned to |
+| `vm.name` | VM name: console prefix, and image file name `<name>.img` |
+| `vm.cpu` | **physical core** the vCPU is pinned to (one VM per core) |
+| `vm.app` | **application** source directory; all its `.c` files are built (default `guest/app`) |
+| `vm.image_addr` | load address of `<name>.img` (4 KiB aligned; `memory.size` bytes reserved). Defaults to 0x11000000 for the first VM, then right after the previous VM's area |
 | `vm.priority`, `vm.budget_ms` | NOVA scheduling context (priority 1–126, time slice) |
 | `vm.memory.phys_base` / `size` / `guest_base` | **guest RAM**: host-physical backing, size, guest-physical address (2 MiB aligned) |
 | `vm.console.backend` | **console**: physical UART the guest's output goes to (`uart0`/`uart1`) |
@@ -197,13 +235,28 @@ NOVA Microhypervisor #ec4a879-0x0 (aarch64): ... [gcc 15.2.1]
 | `vm.console.prefix` | prefix guest lines with `[name] ` |
 | `vm.freertos.tick_hz`, `heap_size` | FreeRTOS tick rate and heap |
 
-`tools/novacfg.py` checks the configuration before anything is built: core in
-range, alignment, NOVA/boot image/guest RAM not overlapping and inside RAM,
-guest RAM not colliding with the virtual devices. It then generates
-`build/gen/{config.mk,vmm_config.h,guest_config.h,boot_config.h}`. The VMM,
-the guest's linker script and page tables, and the boot shim all read these
-files, so changing the TOML file and running `make` rebuilds everything
-that depends on it.
+Older one-VM configs with a single `[vm]` table and `boot.guest_addr` still
+work.
+
+`tools/novacfg.py` checks the configuration before anything is built:
+- unique VM names, one VM per core, cores in range;
+- alignment;
+- NOVA, the boot image, and every VM's RAM and image area not overlapping each
+  other and inside RAM;
+- guest RAM not colliding with the virtual devices;
+- each VM's application directory exists.
+
+It then generates, in `build/gen/`:
+- `config.mk`;
+- `vmm_config.h`, with one entry per VM;
+- one `<vm>/guest_config.h` per VM;
+- `boot_config.h` and `boot_guests.inc` for the shim.
+
+The VMM, each guest's linker script and page tables, and the boot shim all read
+these files, so changing the TOML file and running `make` rebuilds everything
+that depends on it. Each VM's guest is built separately in `build/<vm>/guest/`
+(the FreeRTOS kernel too, since `FreeRTOSConfig.h` depends on that VM's tick,
+heap and RAM).
 
 Addresses are TOML integers (`0x4000_0000`; underscores are allowed). Sizes
 are integers in bytes or strings with a K/M/G suffix (`"16M"`). Values are
@@ -221,8 +274,8 @@ multi-line strings with an error.
 ## How it works
 
 **Boot** (`boot/shim.S`). The image is entered at EL2 (U-Boot) or EL3 (QEMU).
-The shim first checks that a guest image is at `boot.guest_addr`. If not, it
-prints how to load one and returns to U-Boot. It then copies NOVA to `nova.load_addr`, cleans the caches to the point of
+The shim first checks that every VM's image is at its `image_addr`. If one
+is missing, it names that VM, prints how to load its image, and returns to U-Boot. It then copies NOVA to `nova.load_addr`, cleans the caches to the point of
 coherency, and enters NOVA through the **Multiboot v2** protocol, passing the
 command line and the root-task ELF as the first module. Two reasons for the shim:
 NOVA's default link address for this board runs past the end of the 2 GiB low
@@ -230,15 +283,23 @@ DDR, and NOVA's "legacy" launch (x0 = FDT, x1 = root ELF) never records where
 the root image ends, so it can't load a root task.
 
 **VMM / root task** (`vmm/`). Using only NOVA hypercalls, the VMM:
-1. takes the NOVA host space capability and maps the UART(s) it needs;
+1. takes the NOVA host space capability and maps each physical UART it needs,
+   once (the VMM log and several VMs may share one);
+
+then, for each VM in turn:
+
 2. creates the guest protection domain with its object, host and guest spaces;
 3. maps guest RAM (write-back) and the GIC-400 **GICV** (as the guest's GICC);
-4. reads the guest image header at `boot.guest_addr`, checks it against the
+4. reads the VM's image header at its `image_addr`, checks it against the
    configuration (load address, RAM size, virtual UART address, size limits,
    header and binary checksums), copies the binary into guest RAM through
    temporary non-cacheable windows, then removes them;
 5. creates an exit-handler EC on `vm.cpu` with one portal per vCPU event,
-   delegated into the guest's object space at the event base;
+   delegated into the guest's object space at the event base. Portal IDs are
+   `VM index << 8 | event`, so one entry point (`vm_exit_entry`) serves every
+   VM. It picks that VM's own stack (the handlers sleep independently, so they
+   can't share one), and `vm_exit()` picks that VM's state: vUART, vGICD, UTCB
+   and WFI semaphore;
 6. creates the vCPU (`vm.cpu`) and its scheduling context (`priority`,
    `budget_ms`). Creating the scheduling context triggers the STARTUP event,
    whose reply sets PC (the header's entry point), SPSR, HCR (AArch64 EL1) and
@@ -262,9 +323,16 @@ The exit handler deals with:
 include. `port_nova.c` replaces Xilinx's `port.c`, dropping the XScuGic / Xil
 BSP dependencies in favour of direct GICv2 accesses, and uses the EL1 virtual
 timer as the tick. `crt0.S` and `platform.c` set up EL1, an identity MMU (RAM
-write-back, devices nGnRnE), the virtual-UART driver and the tick. The demo app
-runs a heartbeat task, a producer/consumer pair over a queue, and a software
-timer.
+write-back, devices nGnRnE), the virtual-UART driver and the tick. Each VM adds
+its own application directory (`vm.app`):
+- **`guest/app`** runs a heartbeat task, a producer/consumer pair over a queue,
+  and a software timer.
+- **`guest/app2`** runs a simulated sensor sampler that feeds a stream buffer,
+  a reporter that prints min, max and average every 2 s, and a watchdog on an
+  event group.
+
+An application provides `main()` and the FreeRTOS hooks (idle → WFI,
+malloc-failed, stack-overflow); see either one as a template.
 
 ## NOVA build
 
@@ -302,8 +370,8 @@ make bootbin
 It writes `build/sd/BOOT.BIN` (FSBL, PMU firmware, ATF at EL3, U-Boot at
 EL2) from the ZCU102 base platform that ships with Vitis 2024.2
 (`$(VITIS)/base_platforms/xilinx_zcu102_base_202420_1`), plus copies of
-`mobius.bin` and `freertos-guest.img`. No bitstream is included, because
-the design doesn't use the PL. Copy all three files to the FAT partition of the SD card and set the board
+`mobius.bin` and every `<vm>.img`. No bitstream is included, because
+the design doesn't use the PL. Copy them all to the FAT partition of the SD card and set the board
 to SD boot mode (ZCU102 SW6: ON-OFF-OFF-OFF). To use your own boot components
 instead, make sure U-Boot's BIF line has `exception_level=el-2`, as
 `build/sd/boot.bif` does.
@@ -311,12 +379,23 @@ instead, make sure U-Boot's BIF line has `exception_level=el-2`, as
 At the U-Boot prompt (stop autoboot with a key press):
 
 ```
-fatload mmc 0 0x11000000 freertos-guest.img     # the VM, at boot.guest_addr
+fatload mmc 0 0x11000000 freertos0.img          # the VM, at its image_addr
 fatload mmc 0 0x10000000 mobius.bin             # shim + NOVA + VMM, at boot.image_addr
 booti 0x10000000 - ${fdtcontroladdr}
 ```
 
-(`tftpboot` works in place of `fatload` for either file.)
+With `config/zcu102-two-vms.toml` (`make CONFIG=config/zcu102-two-vms.toml
+BUILD=build-2vm bootbin`, files in `build-2vm/sd/`), load each VM's image at its
+own address:
+
+```
+fatload mmc 0 0x11000000 freertos0.img
+fatload mmc 0 0x12000000 freertos1.img
+fatload mmc 0 0x10000000 mobius.bin
+booti 0x10000000 - ${fdtcontroladdr}
+```
+
+(`tftpboot` works in place of `fatload` for any of the files.)
 
 `booti` needs a device tree argument. The shim ignores it, so U-Boot's own
 (`${fdtcontroladdr}`) will do. The image must be loaded at `boot.image_addr`
@@ -326,11 +405,12 @@ refuses, with a message, to run from anywhere else.
 To boot it automatically, set U-Boot's boot command:
 
 ```
-setenv bootcmd 'fatload mmc 0 0x11000000 freertos-guest.img && fatload mmc 0 0x10000000 mobius.bin && booti 0x10000000 - ${fdtcontroladdr}'
+setenv bootcmd 'fatload mmc 0 0x11000000 freertos0.img && fatload mmc 0 0x10000000 mobius.bin && booti 0x10000000 - ${fdtcontroladdr}'
 saveenv
 ```
 
-Then `boot`, or a power-on with autoboot, runs it. If `booti` prints
+For two VMs, add `fatload mmc 0 0x12000000 freertos1.img &&` before loading
+`mobius.bin`. Then `boot`, or a power-on with autoboot, runs it. If `booti` prints
 `Working FDT set to 0` and `FDT and ATAGS support not compiled in`, it was
 given no device tree. That usually means a mistyped `${fdtcontroladdr}`. With
 the `BOOT.BIN` from `make bootbin`, `booti 0x10000000 - 0x100000` (the
@@ -341,44 +421,67 @@ also accepts entry with the MMU and caches on (EL3 or JTAG entry). NOVA's 64 MiB
 `nova.load_addr` (0x7c000000) overlaps where U-Boot relocated itself (the
 top of low DDR), so there is no return to U-Boot once NOVA starts. Secondary cores come up via
 ATF's PSCI. UART0 is assumed to be set up by firmware (115200 8N1). A UART
-used only by the guest (`backend: uart1`) is programmed by the VMM for 115200
+used only by guests (`backend = "uart1"`) is programmed by the VMM for 115200
 8N1 from the 100 MHz reference clock.
 
 ## Status and limitations
 
-- Runs on a physical ZCU102 (Rev 1.0, zu9eg) with the default configuration:
-  vanilla NOVA built with GCC 15.2.1, `mobius.bin` plus the separate
-  `freertos-guest.img`, started through the `bootcmd` shown above
+- Runs on a physical ZCU102 (Rev 1.0, zu9eg) with one VM: vanilla NOVA built
+  with GCC 15.2.1, `mobius.bin` plus the separate guest image (then called
+  `freertos-guest.img`), started through the `bootcmd` shown above
   (`booti` from U-Boot 2024.01 at EL2, Vitis 2024.2 base-platform `BOOT.BIN`).
   The earlier single-file build with NOVA on GCC 13 + patches (git tag
   `initial-test-blob`) ran on the same board.
-- Tested on QEMU's `xlnx-zcu102` model, entered at EL3 and at EL2 (GIC-400 with virtualization
-  extensions, 4 cores): default config, and an alternate one with core 3,
-  32 MiB at phys `0x60000000` → guest `0x20000000`, the UART1 backend and a
-  1000 Hz tick.
-- One VM with one vCPU. The vGICD models the register file and only the
-  virtual-timer PPI is injected; no devices are passed through to the guest.
+- **Two VMs** (`config/zcu102-two-vms.toml`) are tested in QEMU only so far,
+  not yet on the board.
+- Tested on QEMU's `xlnx-zcu102` model, entered at EL3 and at EL2 (GIC-400 with
+  virtualization extensions, 4 cores):
+  - the default config;
+  - two VMs on cores 1 and 2, with different apps, sharing UART0 or on
+    UART0/UART1;
+  - an alternate one-VM layout: core 3, 32 MiB at phys `0x60000000` → guest
+    `0x20000000`, the UART1 backend and a 1000 Hz tick;
+  - one VM's image missing or built for another layout.
+- Each VM has one vCPU and **its own physical core**. Two VMs on one core is a
+  configuration error for now (see Ideas / TODO). With four cores, that's up
+  to four VMs. The vGICD models the register file and only the virtual-timer
+  PPI is injected; no devices are passed through to the guests.
 - The virtual console is output only (the guest sees an always-empty RX FIFO).
-- The guest must be built from the same memory layout as the VMM
+- Each VM's guest must be built from the same memory layout as the VMM
   (`vm.memory`, `vm.console.guest_addr`). The VMM checks this at boot and
   refuses a mismatched guest. The console prefix and the VM name in the VMM's
   log come from the VMM's configuration, not from the guest image.
-- U-Boot isn't told about the guest image's memory, so nothing stops it from
+- U-Boot isn't told about the guest images' memory, so nothing stops it from
   placing something else there (for example, when relocating the device tree
   for `booti`). In practice it uses the top of RAM. If that ever changes, the
   VMM's checksum check catches it.
 
+## Ideas / TODO
+
+- [ ] **Allow two VMs to share a physical core.** NOVA can time-share vCPUs on
+      one core by priority and budget (`vm.priority`, `vm.budget_ms`). This
+      needs: dropping the one-VM-per-core check in `tools/novacfg.py`; testing
+      that the per-core GIC virtual interface and virtual timer are switched
+      correctly between the two vCPUs; and documenting how one VM's load affects
+      the other's timing.
+- [ ] Console input: the virtual UART's RX path (today the guest always sees an
+      empty RX FIFO).
+- [ ] Device pass-through: map a peripheral (and route its interrupt) to one VM.
+- [ ] More than one vCPU per VM (SMP FreeRTOS or another guest OS).
+
 ## Layout
 
 ```
-config/zcu102-freertos.toml   partition configuration
+config/zcu102-freertos.toml   configuration: one VM
+config/zcu102-two-vms.toml    configuration: two VMs on cores 1 and 2
 tools/novacfg.py              TOML validation + header/make generation
 tools/minitoml.py             bundled TOML reader (used when tomllib/tomli are absent)
 tools/nova_entry.py           relocated NOVA entry point helper
-tools/mkguestimg.py           builds freertos-guest.img (header + guest binary)
+tools/mkguestimg.py           builds each <vm>.img (header + guest binary)
 boot/                         boot shim (Multiboot v2 handoff, NOVA relocation)
 vmm/                          NOVA root task: setup, exit handling, vUART/vGICD
-guest/                        FreeRTOS config, port layer, startup, platform, app
+guest/                        FreeRTOS config, port layer, startup, platform
+guest/app/, guest/app2/       example applications (one per VM, chosen by vm.app)
 common/                       tiny libc (string + printf) used by VMM and guest
 NOVA/                         NOVA microhypervisor sources (upstream submodule, unmodified)
 ```

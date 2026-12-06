@@ -23,16 +23,19 @@ cmdline   = ""                   # NOVA options: nosmmu, nouart, ... (space sepa
 
 [boot]
 image_addr = 0x1000_0000         # where U-Boot / QEMU places build/mobius.bin (2 MiB aligned)
-guest_addr = 0x1100_0000         # where U-Boot / QEMU places build/freertos-guest.img (the VM)
 
 [vmm]
 console = "uart0"                # VMM (root task) log output: uart0 | uart1 | none
 
-[vm]
-name      = "freertos0"
-cpu       = 1                    # physical core the guest vCPU is pinned to
-priority  = 64                   # NOVA scheduling priority (1..126; root task uses 127)
-budget_ms = 10                   # NOVA scheduling budget (time slice)
+# One [[vm]] table per VM (each on its own core). Its [vm.memory], [vm.console]
+# and [vm.freertos] sub-tables follow it. See config/zcu102-two-vms.toml.
+[[vm]]
+name       = "freertos0"         # also the image file name: build/freertos0.img
+cpu        = 1                   # physical core the guest vCPU is pinned to (one VM per core)
+priority   = 64                  # NOVA scheduling priority (1..126; root task uses 127)
+budget_ms  = 10                  # NOVA scheduling budget (time slice)
+app        = "guest/app"         # application source directory (all its .c files are built)
+image_addr = 0x1100_0000         # where U-Boot / QEMU places build/freertos0.img (4 KiB aligned)
 
 [vm.memory]
 phys_base  = 0x4000_0000         # host-physical base of the guest RAM

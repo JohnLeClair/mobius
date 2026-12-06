@@ -3,17 +3,18 @@
  *
  * Produces a single flat image (build/mobius.bin) that a bootloader
  * (U-Boot "booti", JTAG/XSDB, or QEMU's generic loader) can place at
- * BOOT_IMAGE_PHYS and jump to at EL2 (or EL3). The FreeRTOS guest is a
- * separate file (freertos-guest.img) loaded at CFG_BOOT_GUEST_PHYS. The shim:
+ * BOOT_IMAGE_PHYS and jump to at EL2 (or EL3). Each FreeRTOS VM is a
+ * separate file (<vm>.img) loaded at its image_addr; boot_guests.inc
+ * (generated from the TOML) lists them. The shim:
  *
- *   0. checks that a guest image is present (while it can still return to
+ *   0. checks that every guest image is present (while it can still return to
  *      the bootloader with a message),
  *   1. copies the NOVA microhypervisor (raw binary) to NOVA_PHYS, which must
  *      be 16 MiB aligned and backed by 64 MiB of RAM (NOVA's default link
  *      address on this board would extend past the end of low DDR),
  *   2. cleans + invalidates the data cache to the PoC for everything NOVA
  *      reads before it enables its own MMU (NOVA image, Multiboot info, root
- *      task ELF, guest image), and invalidates the instruction cache,
+ *      task ELF, guest images), and invalidates the instruction cache,
  *   3. enters NOVA using the Multiboot v2 launch protocol, handing over the
  *      NOVA command line and the root task (VMM) ELF image as module #1.
  *
@@ -98,22 +99,28 @@ _start:         b       .Lentry                         // code0
                 ret
 4:              wfe
                 b       4b
-                // The FreeRTOS guest is a separate file (freertos-guest.img) that
-                // must already be at CFG_BOOT_GUEST_PHYS. Check now, while we can
-                // still return to the bootloader; the VMM checks it in detail.
-.Laddr_ok:      ldr     x20, =CFG_BOOT_GUEST_PHYS
+                // Each FreeRTOS VM is a separate file (<vm>.img) that must already
+                // be at its image_addr. Check now, while we can still return to
+                // the bootloader; the VMM checks each image in detail.
+                // guest_table entries: image address, max size, message if missing.
+.Laddr_ok:      adr     x22, guest_table
+                adr     x23, guest_table_end
+1:              cmp     x22, x23
+                b.hs    .Lguests_ok
+                ldp     x20, x21, [x22]                 // image address, max size
+                ldr     x10, [x22, #16]                 // "no guest image for VM ..." message
                 ldr     x9, [x20]
                 ldr     x11, =GUEST_MAGIC
-                adr     x10, msg_guest
                 cmp     x9, x11
                 b.ne    .Lfail
-                ldr     x21, [x20, #GUEST_PAYLOAD_SIZE]
-                add     x21, x21, #GUEST_HDR_SIZE
-                ldr     x9, =CFG_GUEST_IMG_MAX
+                ldr     x9, [x20, #GUEST_PAYLOAD_SIZE]
+                add     x9, x9, #GUEST_HDR_SIZE
                 adr     x10, msg_guest_size
-                cmp     x21, x9
+                cmp     x9, x21
                 b.hi    .Lfail
-                add     x21, x21, x20                   // x20..x21: guest image
+                add     x22, x22, #24
+                b       1b
+.Lguests_ok:
 
                 msr     daifset, #0xf
 
@@ -150,12 +157,23 @@ _start:         b       .Lentry                         // code0
                 cmp     x0, x1
                 b.lo    3b
 
-                // Clean+invalidate the guest image to PoC (the VMM reads it uncached)
+                // Clean+invalidate each guest image to PoC (the VMM reads them uncached)
+                adr     x22, guest_table
+                adr     x23, guest_table_end
+5:              cmp     x22, x23
+                b.hs    6f
+                ldr     x20, [x22]                      // image address
+                ldr     x21, [x20, #GUEST_PAYLOAD_SIZE]
+                add     x21, x21, #GUEST_HDR_SIZE
+                add     x21, x21, x20                   // end of this image
                 bic     x0, x20, x8
-5:              dc      civac, x0
+4:              dc      civac, x0
                 add     x0, x0, x7
                 cmp     x0, x21
-                b.lo    5b
+                b.lo    4b
+                add     x22, x22, #24
+                b       5b
+6:
 
                 dsb     sy
                 ic      iallu
@@ -175,10 +193,8 @@ msg_el1:        .ascii  "\r\nmobius: entered at EL1, but NOVA needs EL2 or EL3.\
                 .ascii  "mobius: start it with 'booti ", STR(CFG_BOOT_IMAGE_PHYS), " - ${fdtcontroladdr}'\r\n"
                 .ascii  "mobius: (Xilinx U-Boot's 'go' always switches to EL1), from a U-Boot\r\n"
                 .asciz  "mobius: running at EL2 (its banner shows 'EL Level: EL2').\r\n"
-msg_guest:      .ascii  "\r\nmobius: no FreeRTOS guest image at ", STR(CFG_BOOT_GUEST_PHYS), ". Load it first:\r\n"
-                .ascii  "mobius:   fatload mmc 0 ", STR(CFG_BOOT_GUEST_PHYS), " freertos-guest.img\r\n"
-                .byte   0
-msg_guest_size: .asciz  "\r\nmobius: the guest image is larger than the guest RAM in this configuration.\r\n"
+#include "boot_guests.inc"
+msg_guest_size: .asciz  "\r\nmobius: a guest image is larger than its VM's RAM in this configuration.\r\n"
 msg_addr:       .ascii  "\r\nmobius: wrong load address: load mobius.bin at ", STR(CFG_BOOT_IMAGE_PHYS)
                 .asciz  ".\r\n"
                 .balign 4

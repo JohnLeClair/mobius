@@ -1,14 +1,15 @@
 #
 # NOVA microhypervisor + FreeRTOS guest for the Xilinx ZCU102
 #
-#   make                 build build/mobius.{elf,bin} and build/freertos-guest.img
+#   make                 build build/mobius.{elf,bin} and one build/<vm>.img per VM
 #   make qemu            boot it in QEMU (xlnx-zcu102 machine, EL2 enabled)
 #   make CONFIG=my.toml  use another partition configuration
-#   make bootbin         SD-card BOOT.BIN (U-Boot at EL2) + image in build/sd/
+#   make bootbin         SD-card BOOT.BIN (U-Boot at EL2) + images in build/sd/
 #   make clean
 #
-# The partition layout (physical core, guest RAM, console, ...) is defined in
-# the TOML file and turned into headers / make variables by tools/novacfg.py.
+# The VMs ([[vm]] entries: physical core, guest RAM, console, application, ...)
+# are defined in the TOML file and turned into headers / make variables by
+# tools/novacfg.py.
 #
 
 CONFIG    ?= config/zcu102-freertos.toml
@@ -43,7 +44,8 @@ NOVA_BLD  := $(abspath $(BUILD)/nova)
 $(GEN)/.stamp: $(CONFIG) tools/novacfg.py tools/minitoml.py
 	$(PYTHON) tools/novacfg.py $(CONFIG) $(GEN)
 	@touch $@
-$(GEN)/config.mk $(GEN)/vmm_config.h $(GEN)/guest_config.h $(GEN)/boot_config.h: $(GEN)/.stamp ;
+$(GEN)/config.mk $(GEN)/vmm_config.h $(GEN)/boot_config.h $(GEN)/boot_guests.inc: $(GEN)/.stamp ;
+$(GEN)/%/guest_config.h: $(GEN)/.stamp ;
 
 BOARD     ?= xilinx_zynq_zcu102
 NOVA_ELF  := $(NOVA_BLD)/aarch64-$(BOARD)-nova
@@ -53,10 +55,10 @@ COMMON_CFLAGS := -march=armv8-a -mtune=cortex-a53 -O2 -g -std=gnu11 -ffreestandi
                  -fno-stack-protector -fno-asynchronous-unwind-tables -mgeneral-regs-only \
                  -Wall -Wextra -Wno-unused-parameter -Icommon -I$(GEN)
 
-all: $(BUILD)/mobius.bin $(BUILD)/freertos-guest.img
+all: $(BUILD)/mobius.bin guest
 	@echo
 	@echo "Boot image : $(BUILD)/mobius.bin (load at $(BOOT_IMAGE_PHYS), enter at EL2/EL3)"
-	@echo "Guest image: $(BUILD)/freertos-guest.img (load at $(BOOT_GUEST_PHYS))"
+	@$(foreach v,$(VMS),echo "Guest image: $(BUILD)/$(v).img (load at $(VM_$(v)_IMAGE_ADDR))";)
 	@echo "Run in QEMU: make qemu"
 
 # ---------------------------------------------------------------------------
@@ -82,43 +84,65 @@ $(NOVA_BIN): $(NOVA_ELF)
 NOVA_ENTRY = $(shell $(PYTHON) tools/nova_entry.py $(NOVA_ELF) $(NOVA_PHYS))
 
 # ---------------------------------------------------------------------------
-# FreeRTOS guest (kernel + ARM_CA53 port files straight from Vitis)
+# FreeRTOS guests (kernel + ARM_CA53 port files straight from Vitis), one per
+# [[vm]]. Each VM is built in $(BUILD)/<vm>/guest/ with its own generated
+# $(GEN)/<vm>/guest_config.h and its own application directory (vm.app), and
+# packaged as $(BUILD)/<vm>.img (header + flat binary, tools/mkguestimg.py).
+# Object files keep their source paths, so two applications may both have a
+# main.c; FreeRTOS sources go under freertos/.
 # ---------------------------------------------------------------------------
-GUEST_BLD  := $(BUILD)/guest
-FRT_PORT   := $(FREERTOS)/portable/GCC/ARM_CA53
-
+FRT_PORT     := $(FREERTOS)/portable/GCC/ARM_CA53
 GUEST_CFLAGS := $(COMMON_CFLAGS) -mstrict-align -Iguest -Iguest/port -I$(FREERTOS)/include -I$(FRT_PORT)
 
-GUEST_C   := $(FREERTOS)/tasks.c $(FREERTOS)/queue.c $(FREERTOS)/list.c $(FREERTOS)/timers.c \
+GUEST_SRC := $(FREERTOS)/tasks.c $(FREERTOS)/queue.c $(FREERTOS)/list.c $(FREERTOS)/timers.c \
              $(FREERTOS)/event_groups.c $(FREERTOS)/stream_buffer.c $(FREERTOS)/portable/MemMang/heap_4.c \
-             guest/port/port_nova.c guest/platform.c guest/app/main.c common/lib.c
-GUEST_S   := $(FRT_PORT)/port_asm_vectors.S $(FRT_PORT)/portASM.S guest/crt0.S
-GUEST_OBJ := $(addprefix $(GUEST_BLD)/,$(addsuffix .o,$(notdir $(basename $(GUEST_C) $(GUEST_S)))))
+             $(FRT_PORT)/port_asm_vectors.S $(FRT_PORT)/portASM.S \
+             guest/port/port_nova.c guest/platform.c guest/crt0.S common/lib.c
 
-vpath %.c $(sort $(dir $(GUEST_C)))
-vpath %.S $(sort $(dir $(GUEST_S)))
+guest_obj = $(addprefix $(BUILD)/$(1)/guest/,$(addsuffix .o,$(basename $(patsubst $(FREERTOS)/%,freertos/%,$(2)))))
 
-$(GUEST_BLD)/%.o: %.c $(GEN)/guest_config.h guest/FreeRTOSConfig.h | $(GUEST_BLD)
-	$(CC) $(GUEST_CFLAGS) -c $< -o $@
+define GUEST_template
+$(1)_BLD := $(BUILD)/$(1)/guest
+$(1)_OBJ := $$(call guest_obj,$(1),$(GUEST_SRC) $$(wildcard $(VM_$(1)_APP)/*.c))
+$(1)_DEP := $(GEN)/$(1)/guest_config.h guest/FreeRTOSConfig.h
 
-$(GUEST_BLD)/%.o: %.S $(GEN)/guest_config.h | $(GUEST_BLD)
-	$(CC) $(GUEST_CFLAGS) -c $< -o $@
+$$($(1)_BLD)/freertos/%.o: $(FREERTOS)/%.c $$($(1)_DEP)
+	@mkdir -p $$(@D)
+	$(CC) $(GUEST_CFLAGS) -I$(GEN)/$(1) -c $$< -o $$@
+$$($(1)_BLD)/freertos/%.o: $(FREERTOS)/%.S $$($(1)_DEP)
+	@mkdir -p $$(@D)
+	$(CC) $(GUEST_CFLAGS) -I$(GEN)/$(1) -c $$< -o $$@
+$$($(1)_BLD)/%.o: %.c $$($(1)_DEP)
+	@mkdir -p $$(@D)
+	$(CC) $(GUEST_CFLAGS) -I$(GEN)/$(1) -c $$< -o $$@
+$$($(1)_BLD)/%.o: %.S $$($(1)_DEP)
+	@mkdir -p $$(@D)
+	$(CC) $(GUEST_CFLAGS) -I$(GEN)/$(1) -c $$< -o $$@
 
-$(GUEST_BLD)/guest.ld: guest/guest.ld.S $(GEN)/guest_config.h | $(GUEST_BLD)
-	$(CC) -E -P -x c -I$(GEN) $< -o $@
+$$($(1)_BLD)/guest.ld: guest/guest.ld.S $(GEN)/$(1)/guest_config.h
+	@mkdir -p $$(@D)
+	$(CC) -E -P -x c -I$(GEN)/$(1) $$< -o $$@
 
-$(GUEST_BLD)/guest.elf: $(GUEST_OBJ) $(GUEST_BLD)/guest.ld
-	$(CC) -nostdlib -static -Wl,--build-id=none -Wl,--gc-sections -Wl,-T,$(GUEST_BLD)/guest.ld -Wl,-Map,$(GUEST_BLD)/guest.map $(GUEST_OBJ) -lgcc -o $@
+$$($(1)_BLD)/guest.elf: $$($(1)_OBJ) $$($(1)_BLD)/guest.ld
+	$(CC) -nostdlib -static -Wl,--build-id=none -Wl,--gc-sections -Wl,-T,$$($(1)_BLD)/guest.ld -Wl,-Map,$$($(1)_BLD)/guest.map $$($(1)_OBJ) -lgcc -o $$@
 
-$(GUEST_BLD)/guest.bin: $(GUEST_BLD)/guest.elf
-	$(OBJCOPY) -O binary $< $@
+$$($(1)_BLD)/guest.bin: $$($(1)_BLD)/guest.elf
+	$(OBJCOPY) -O binary $$< $$@
 
-# Separate guest image: header (load/entry/size/checksum/layout) + flat binary
-$(BUILD)/freertos-guest.img: $(GUEST_BLD)/guest.elf $(GUEST_BLD)/guest.bin $(GEN)/guest_config.h tools/mkguestimg.py
-	$(PYTHON) tools/mkguestimg.py $(GUEST_BLD)/guest.elf $(GUEST_BLD)/guest.bin $(GEN)/guest_config.h $@
+$(BUILD)/$(1).img: $$($(1)_BLD)/guest.elf $$($(1)_BLD)/guest.bin $(GEN)/$(1)/guest_config.h tools/mkguestimg.py
+	$(PYTHON) tools/mkguestimg.py $$($(1)_BLD)/guest.elf $$($(1)_BLD)/guest.bin $(GEN)/$(1)/guest_config.h $$@
+
+$(BUILD)/sd/$(1).img: $(BUILD)/$(1).img
+	@mkdir -p $$(@D)
+	cp $$< $$@
+endef
+
+$(foreach v,$(VMS),$(eval $(call GUEST_template,$(v))))
+
+GUEST_IMGS := $(foreach v,$(VMS),$(BUILD)/$(v).img)
 
 .PHONY: guest
-guest: $(BUILD)/freertos-guest.img
+guest: $(GUEST_IMGS)
 
 # ---------------------------------------------------------------------------
 # VMM (NOVA root task)
@@ -134,7 +158,7 @@ $(VMM_BLD)/%.o: vmm/%.c $(GEN)/vmm_config.h vmm/*.h | $(VMM_BLD)
 $(VMM_BLD)/lib.o: common/lib.c common/lib.h | $(VMM_BLD)
 	$(CC) $(VMM_CFLAGS) -c $< -o $@
 
-$(VMM_BLD)/start.o: vmm/start.S | $(VMM_BLD)
+$(VMM_BLD)/start.o: vmm/start.S $(GEN)/vmm_config.h | $(VMM_BLD)
 	$(CC) $(VMM_CFLAGS) -c $< -o $@
 
 $(BUILD)/root.elf: $(VMM_OBJ) vmm/vmm.ld
@@ -143,7 +167,7 @@ $(BUILD)/root.elf: $(VMM_OBJ) vmm/vmm.ld
 # ---------------------------------------------------------------------------
 # Boot image: shim + Multiboot v2 info + root task + NOVA
 # ---------------------------------------------------------------------------
-$(BUILD)/shim.o: boot/shim.S $(GEN)/boot_config.h $(BUILD)/root.elf $(NOVA_BIN)
+$(BUILD)/shim.o: boot/shim.S $(GEN)/boot_config.h $(GEN)/boot_guests.inc $(BUILD)/root.elf $(NOVA_BIN)
 	$(CC) -I$(GEN) -DNOVA_ENTRY=$(NOVA_ENTRY) -DROOT_ELF='"$(BUILD)/root.elf"' -DNOVA_BIN='"$(NOVA_BIN)"' -c $< -o $@
 
 $(BUILD)/mobius.elf: $(BUILD)/shim.o boot/shim.ld
@@ -161,9 +185,9 @@ BOOTGEN   ?= $(VITIS)/bin/bootgen
 BASE_BOOT ?= $(VITIS)/base_platforms/xilinx_zcu102_base_202420_1/sw/xilinx_zcu102_base_202420_1/boot
 
 .PHONY: bootbin
-bootbin: $(BUILD)/sd/BOOT.BIN $(BUILD)/sd/mobius.bin $(BUILD)/sd/freertos-guest.img
+bootbin: $(BUILD)/sd/BOOT.BIN $(BUILD)/sd/mobius.bin $(foreach v,$(VMS),$(BUILD)/sd/$(v).img)
 	@echo
-	@echo "Copy BOOT.BIN, mobius.bin and freertos-guest.img from $(BUILD)/sd/ to the SD card's FAT partition."
+	@echo "Copy BOOT.BIN, mobius.bin and $(foreach v,$(VMS),$(v).img) from $(BUILD)/sd/ to the SD card's FAT partition."
 
 $(BUILD)/sd/boot.bif: Makefile
 	@mkdir -p $(@D)
@@ -182,30 +206,25 @@ $(BUILD)/sd/mobius.bin: $(BUILD)/mobius.bin
 	@mkdir -p $(@D)
 	cp $< $@
 
-$(BUILD)/sd/freertos-guest.img: $(BUILD)/freertos-guest.img
-	@mkdir -p $(@D)
-	cp $< $@
-
 # ---------------------------------------------------------------------------
 # QEMU (upstream xlnx-zcu102 model with EL2; UART0 and UART1 both on stdio)
 # ---------------------------------------------------------------------------
-# Guest image QEMU loads at boot.guest_addr (override to try another guest build)
-QEMU_GUEST ?= $(BUILD)/freertos-guest.img
-
-QEMU_ARGS := -M xlnx-zcu102,virtualization=on -m 4G -nographic -no-reboot \
-             -chardev stdio,id=con,mux=on,signal=off -serial chardev:con -serial chardev:con -mon chardev=con \
-             -device loader,file=$(BUILD)/mobius.elf,cpu-num=0 \
-             -device loader,file=$(QEMU_GUEST),addr=$(BOOT_GUEST_PHYS),force-raw=on
+# Each VM's image is loaded at its image_addr. QEMU_IMG_<vm>=file runs another
+# build of that VM's image (e.g. make qemu QEMU_IMG_freertos1=other/freertos1.img).
+QEMU_ARGS = -M xlnx-zcu102,virtualization=on -m 4G -nographic -no-reboot \
+            -chardev stdio,id=con,mux=on,signal=off -serial chardev:con -serial chardev:con -mon chardev=con \
+            -device loader,file=$(BUILD)/mobius.elf,cpu-num=0 \
+            $(foreach v,$(VMS),-device loader,file=$(or $(QEMU_IMG_$(v)),$(BUILD)/$(v).img),addr=$(VM_$(v)_IMAGE_ADDR),force-raw=on)
 
 .PHONY: qemu
-qemu: $(BUILD)/mobius.bin $(BUILD)/freertos-guest.img
+qemu: $(BUILD)/mobius.bin $(GUEST_IMGS)
 ifeq ($(QEMU_SECS),0)
 	$(QEMU) $(QEMU_ARGS)
 else
 	-timeout --foreground $(QEMU_SECS) $(QEMU) $(QEMU_ARGS)
 endif
 
-$(GUEST_BLD) $(VMM_BLD):
+$(VMM_BLD):
 	mkdir -p $@
 
 .PHONY: all clean FORCE

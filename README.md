@@ -330,6 +330,12 @@ setenv bootcmd 'fatload mmc 0 0x11000000 freertos-guest.img && fatload mmc 0 0x1
 saveenv
 ```
 
+Then `boot`, or a power-on with autoboot, runs it. If `booti` prints
+`Working FDT set to 0` and `FDT and ATAGS support not compiled in`, it was
+given no device tree. That usually means a mistyped `${fdtcontroladdr}`. With
+the `BOOT.BIN` from `make bootbin`, `booti 0x10000000 - 0x100000` (the
+`system.dtb` that the FSBL loads) works too.
+
 The shim disables interrupts, does all the cache maintenance NOVA needs, and
 also accepts entry with the MMU and caches on (EL3 or JTAG entry). NOVA's 64 MiB at
 `nova.load_addr` (0x7c000000) overlaps where U-Boot relocated itself (the
@@ -340,12 +346,12 @@ used only by the guest (`backend: uart1`) is programmed by the VMM for 115200
 
 ## Status and limitations
 
-- The single-file version (git tag `initial-test-blob`: guest embedded in the
-  VMM, NOVA built with GCC 13 + patches) runs on a physical ZCU102 (Rev 1.0,
-  zu9eg) with the default configuration, started by `booti` from U-Boot
-  2024.01 at EL2 (Vitis 2024.2 base-platform `BOOT.BIN`). The vanilla GCC 15.2
-  NOVA build and the separate guest image have been tested in QEMU
-  only so far.
+- Runs on a physical ZCU102 (Rev 1.0, zu9eg) with the default configuration:
+  vanilla NOVA built with GCC 15.2.1, `mobius.bin` plus the separate
+  `freertos-guest.img`, started through the `bootcmd` shown above
+  (`booti` from U-Boot 2024.01 at EL2, Vitis 2024.2 base-platform `BOOT.BIN`).
+  The earlier single-file build with NOVA on GCC 13 + patches (git tag
+  `initial-test-blob`) ran on the same board.
 - Tested on QEMU's `xlnx-zcu102` model, entered at EL3 and at EL2 (GIC-400 with virtualization
   extensions, 4 cores): default config, and an alternate one with core 3,
   32 MiB at phys `0x60000000` → guest `0x20000000`, the UART1 backend and a

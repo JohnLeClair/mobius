@@ -14,8 +14,14 @@
 CONFIG    ?= config/zcu102-freertos.toml
 BUILD     ?= build
 
+# Two toolchains (the programs are never linked together, see README):
+#   NOVA_CROSS  NOVA itself: GCC >= 14.4 / binutils >= 2.45, as NOVA requires
+#               (Arm GNU Toolchain 15.2.Rel1, installed as described in README)
+#   CROSS       FreeRTOS guest, VMM and boot shim: the Vitis 2024.2 GCC 13.3
 VITIS     ?= /tools/Xilinx/Vitis/2024.2
 CROSS     ?= $(VITIS)/gnu/aarch64/lin/aarch64-none/bin/aarch64-none-elf-
+ARM_GCC   ?= $(HOME)/tools/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf
+NOVA_CROSS ?= $(ARM_GCC)/bin/aarch64-none-elf-
 FREERTOS  ?= $(VITIS)/data/embeddedsw/ThirdParty/bsp/freertos10_xilinx_v1_16/src/Source
 QEMU      ?= qemu-system-aarch64
 QEMU_SECS ?= 0
@@ -58,16 +64,18 @@ all: $(BUILD)/nova-freertos.bin
 .PHONY: nova
 nova: $(NOVA_ELF)
 
-# NOVA asks for gcc >= 14.4 / binutils >= 2.45; Vitis 2024.2 ships gcc 13.3 / binutils 2.42.
-# patches/ makes NOVA build and run correctly with that toolchain (applied once, idempotent).
+# NOVA is built unmodified from the NOVA/ submodule with its own makefile and
+# NOVA_CROSS. A change of NOVA_CROSS rebuilds NOVA from scratch (its makefile
+# doesn't track the compiler).
 $(NOVA_ELF): $(GEN)/config.mk FORCE
-	@for p in patches/*.patch; do \
-	    patch -d NOVA -p1 -R --dry-run -s -f < $$p >/dev/null 2>&1 || { echo "Applying $$p"; patch -d NOVA -p1 -s -f < $$p || exit 1; }; \
-	done
-	$(MAKE) -C NOVA ARCH=aarch64 BOARD=$(BOARD) PREFIX_aarch64=$(CROSS) BLD_DIR=$(NOVA_BLD) $(NOVA_ELF)
+	@test -x $(NOVA_CROSS)gcc || { echo "*** NOVA compiler not found: $(NOVA_CROSS)gcc"; \
+	    echo "*** Install the Arm GNU Toolchain 15.2.Rel1 (see README.md, 'Toolchains') or set NOVA_CROSS=..."; exit 1; }
+	@mkdir -p $(NOVA_BLD)
+	@echo '$(NOVA_CROSS)' | cmp -s - $(NOVA_BLD)/.cross || { rm -rf $(NOVA_BLD); mkdir -p $(NOVA_BLD); echo '$(NOVA_CROSS)' > $(NOVA_BLD)/.cross; }
+	$(MAKE) -C NOVA ARCH=aarch64 BOARD=$(BOARD) PREFIX_aarch64=$(NOVA_CROSS) BLD_DIR=$(NOVA_BLD) $(NOVA_ELF)
 
 $(NOVA_BIN): $(NOVA_ELF)
-	$(OBJCOPY) -O binary $< $@
+	$(NOVA_CROSS)objcopy -O binary $< $@
 
 # NOVA's entry point after relocation to NOVA_PHYS (entry - lowest loaded physical address)
 NOVA_ENTRY = $(shell $(PYTHON) tools/nova_entry.py $(NOVA_ELF) $(NOVA_PHYS))

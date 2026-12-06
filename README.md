@@ -28,9 +28,9 @@ tag `release-26.43.0`), so clone recursively:
 git clone --recursive <this repository's URL> mobius
 ```
 
-In an existing clone without NOVA, run `git submodule update --init`. `make`
-applies `patches/` to the submodule on its first build. The submodule is set
-to `ignore = dirty`, so those patched files don't show up in `git status`.
+In an existing clone without NOVA, run `git submodule update --init`. NOVA is
+built **unmodified** from that submodule with the compiler it requires (see
+[Toolchains](#toolchains)).
 
 The ready-to-boot image `build/sd/nova-freertos.bin` is committed for anyone
 who wants to try the board without building. Refresh it with `make bootbin`
@@ -40,14 +40,91 @@ board"), or use any `BOOT.BIN` whose U-Boot runs at EL2.
 
 ## Requirements
 
-| What | Where it comes from |
-|---|---|
-| aarch64 cross compiler | Vitis 2024.2: `/tools/Xilinx/Vitis/2024.2/gnu/aarch64/lin/aarch64-none/` (GCC 13.3) |
-| FreeRTOS kernel V10.6.1 + ARM_CA53 port | Vitis 2024.2: `data/embeddedsw/ThirdParty/bsp/freertos10_xilinx_v1_16` |
-| Python 3 | used by `tools/novacfg.py` (no extra packages, see below) |
-| QEMU ≥ 6.2 (optional) | `qemu-system-aarch64 -M xlnx-zcu102,virtualization=on` |
+| What | Used for | Where it comes from |
+|---|---|---|
+| Arm GNU Toolchain 15.2.Rel1, `aarch64-none-elf` (GCC 15.2.1, binutils 2.45.1) | building NOVA | Arm, installed to `~/tools` (see [Toolchains](#toolchains)) |
+| Vitis 2024.2 aarch64 compiler (GCC 13.3) | FreeRTOS guest, VMM, boot shim | `/tools/Xilinx/Vitis/2024.2/gnu/aarch64/lin/aarch64-none/` |
+| FreeRTOS kernel V10.6.1 + ARM_CA53 port | the guest | Vitis 2024.2: `data/embeddedsw/ThirdParty/bsp/freertos10_xilinx_v1_16` |
+| Python 3 | `tools/novacfg.py` (no extra packages, see below) | the OS |
+| QEMU ≥ 6.2 (optional) | `make qemu` | the OS (`qemu-system-aarch64`) |
 
-Change the paths with `make VITIS=… CROSS=… FREERTOS=…` if your install is elsewhere.
+Change the paths with `make VITIS=… CROSS=… ARM_GCC=… NOVA_CROSS=… FREERTOS=…` if
+your installs are elsewhere.
+
+## Toolchains
+
+Two compilers are used, one per program:
+
+| Make variable | Builds | Default |
+|---|---|---|
+| `NOVA_CROSS` | NOVA | `$(ARM_GCC)/bin/aarch64-none-elf-`, with `ARM_GCC ?= ~/tools/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf` |
+| `CROSS` | FreeRTOS guest, VMM, boot shim | Vitis 2024.2 GCC 13.3 |
+
+NOVA requires GCC ≥ 14.4 and binutils ≥ 2.45, newer than Vitis 2024.2's GCC
+13.3 and binutils 2.42. The FreeRTOS guest stays on the Vitis compiler, the one
+AMD ships and tests its A53 FreeRTOS port with. Mixing compilers is safe
+because the programs are never linked together. The guest talks to NOVA only
+through the (virtual) hardware, the VMM only through NOVA's hypercall
+interface, and the shim hands over fixed binary formats (Multiboot v2, ELF).
+Everything linked into one program comes from one toolchain.
+
+### Installing the NOVA toolchain (Arm GNU Toolchain 15.2.Rel1)
+
+1. Download the **x86_64 Linux host / AArch64 bare-metal target
+   (`aarch64-none-elf`)** package and its checksum from
+   [Arm GNU Toolchain downloads](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
+   (release 15.2.Rel1). From the command line:
+
+   ```bash
+   mkdir -p ~/tools/download && cd ~/tools/download
+   ```
+   ```bash
+   wget https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf.tar.xz
+   ```
+   ```bash
+   wget https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf.tar.xz.sha256asc
+   ```
+
+   The archive is 95,935,004 bytes (91.5 MiB).
+
+2. Check the download against Arm's checksum. It must print `OK`:
+
+   ```bash
+   sha256sum -c arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf.tar.xz.sha256asc
+   ```
+
+   Expected SHA-256:
+   `66f7ce7c1bf662f589a4caf440812375f3cd8000a033ccf0971127a0726d6921`.
+
+3. Unpack it into `~/tools` (about 465 MiB; no root needed):
+
+   ```bash
+   tar -xf arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf.tar.xz -C ~/tools
+   ```
+
+4. Check the versions:
+
+   ```bash
+   ~/tools/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf/bin/aarch64-none-elf-gcc --version
+   ```
+
+   It should report `15.2.1`, and `aarch64-none-elf-as --version` should report
+   `2.45.1`. The tarball can be deleted afterwards.
+
+That's all `make` needs: `NOVA_CROSS` points to this location by default. To
+install somewhere else, pass `ARM_GCC=/path/to/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf`
+or a full `NOVA_CROSS=/path/to/bin/aarch64-none-elf-` to `make`. If the
+compiler isn't found, `make` stops with a message pointing here.
+
+Building NOVA with this toolchain directly, outside this project's Makefile,
+works with NOVA's own makefile:
+
+```bash
+make -C NOVA ARCH=aarch64 BOARD=xilinx_zynq_zcu102 PREFIX_aarch64=$HOME/tools/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf/bin/aarch64-none-elf-
+```
+
+That writes `NOVA/build-aarch64/aarch64-xilinx_zynq_zcu102-nova`, which NOVA's
+own `.gitignore` covers.
 
 ## Build and run
 
@@ -74,7 +151,7 @@ make CONFIG=config/my-partition.toml BUILD=build-my
 Expected output (default config):
 
 ```
-NOVA Microhypervisor #ec4a879-0x0 (aarch64): ... [gcc 13.3.0]
+NOVA Microhypervisor #ec4a879-0x0 (aarch64): ... [gcc 15.2.1]
 ...
 [vmm] VM 'freertos0': core 1, prio 64, budget 10 ms, RAM 16 MiB @ phys 0x40000000 -> guest 0x40000000
 [vmm] VM 'freertos0': virtual console @ guest 0xff000000 -> uart0 (0xff000000)
@@ -169,23 +246,22 @@ write-back, devices nGnRnE), the virtual-UART driver and the tick. The demo app
 runs a heartbeat task, a producer/consumer pair over a queue, and a software
 timer.
 
-## NOVA patches (`patches/`, applied automatically by `make`)
+## NOVA build
 
-NOVA asks for GCC ≥ 14.4 and binutils ≥ 2.45; Vitis 2024.2 ships GCC 13.3 and
-binutils 2.42. Two small patches let NOVA build and run with the Vitis toolchain:
+NOVA is built from the `NOVA/` submodule exactly as upstream ships it
+(`release-26.43.0`), with NOVA's own makefile, `BOARD=xilinx_zynq_zcu102` and
+`NOVA_CROSS`. Its banner shows the compiler (`[gcc 15.2.1]`). This project's
+Makefile only copies the result into the boot image (`objcopy -O binary`) and
+works out its relocated entry point; the NOVA binary itself isn't changed.
+When `NOVA_CROSS` changes, NOVA is rebuilt from scratch.
 
-1. `0001-nova-binutils-2.42-sysreg-compat.patch` spells six newer ID registers
-   by their generic encodings (`S3_0_C0_Cm_n`). The generated code is the same.
-2. `0002-nova-gcc13-avoid-assume-miscompile.patch`: in release builds NOVA's
-   `assert(X)` becomes `[[assume(X)]]`, and **GCC 13 miscompiles it**. In
-   `Ptab::walk` the page-table-entry type checks disappear, so every walk
-   allocates new tables. NOVA's master page table then silently diverges from
-   the one the MMU uses, and NOVA faults on its own UART during boot. On
-   GCC < 14 the patch uses the older `__builtin_unreachable()` form instead.
-   With GCC ≥ 14 nothing changes.
-
-If you install a GCC ≥ 14 aarch64 toolchain later, point `CROSS=` at it; both
-patches can stay in place.
+Earlier versions of this project (git tag `initial-test-blob`) built NOVA with
+the Vitis GCC 13.3 and needed two patches. binutils 2.42 doesn't know six newer
+system register names. And GCC 13 miscompiles NOVA's release-build
+`assert()`, which becomes `[[assume(X)]]`: in `Ptab::walk` the page-table type
+checks disappear, so NOVA's master page table diverges from the one the MMU
+uses, and NOVA faults during boot. Neither problem exists with the toolchain
+NOVA requires, so the patches are gone. **Don't build NOVA with GCC 13.**
 
 ## Booting on a ZCU102 board
 
@@ -242,7 +318,10 @@ used only by the guest (`backend: uart1`) is programmed by the VMM for 115200
 ## Status and limitations
 
 - Runs on a physical ZCU102 (Rev 1.0, zu9eg) with the default configuration,
-  started by `booti` from U-Boot 2024.01 at EL2 (Vitis 2024.2 base-platform `BOOT.BIN`).
+  started by `booti` from U-Boot 2024.01 at EL2 (Vitis 2024.2 base-platform
+  `BOOT.BIN`). That board run used the earlier GCC 13 + patches build of NOVA
+  (tag `initial-test-blob`). The vanilla GCC 15.2 build has been tested in QEMU
+  only so far.
 - Tested on QEMU's `xlnx-zcu102` model, entered at EL3 and at EL2 (GIC-400 with virtualization
   extensions, 4 cores): default config, and an alternate one with core 3,
   32 MiB at phys `0x60000000` → guest `0x20000000`, the UART1 backend and a
@@ -264,14 +343,13 @@ boot/                         boot shim (Multiboot v2 handoff, NOVA relocation)
 vmm/                          NOVA root task: setup, exit handling, vUART/vGICD
 guest/                        FreeRTOS config, port layer, startup, platform, app
 common/                       tiny libc (string + printf) used by VMM and guest
-patches/                      NOVA toolchain-compatibility patches
-NOVA/                         NOVA microhypervisor sources (patched in place)
+NOVA/                         NOVA microhypervisor sources (upstream submodule, unmodified)
 ```
 
 ## Licensing of the components
 
 - **NOVA** (`NOVA/` submodule) is GPLv2. `nova-freertos.bin` contains a NOVA
-  binary built from that source plus `patches/`.
+  binary built, unmodified, from that source.
 - **FreeRTOS** kernel and port files are MIT-licensed. They are not copied into
   this repository; the build takes them from the Vitis installation.
 - **`BOOT.BIN`** (built locally by `make bootbin`, not committed) contains

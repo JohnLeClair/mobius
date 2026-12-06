@@ -1,7 +1,7 @@
 #
 # NOVA microhypervisor + FreeRTOS guest for the Xilinx ZCU102
 #
-#   make                 build build/nova-freertos.{elf,bin}
+#   make                 build build/nova-freertos.{elf,bin} and build/freertos-guest.img
 #   make qemu            boot it in QEMU (xlnx-zcu102 machine, EL2 enabled)
 #   make CONFIG=my.toml  use another partition configuration
 #   make bootbin         SD-card BOOT.BIN (U-Boot at EL2) + image in build/sd/
@@ -53,9 +53,10 @@ COMMON_CFLAGS := -march=armv8-a -mtune=cortex-a53 -O2 -g -std=gnu11 -ffreestandi
                  -fno-stack-protector -fno-asynchronous-unwind-tables -mgeneral-regs-only \
                  -Wall -Wextra -Wno-unused-parameter -Icommon -I$(GEN)
 
-all: $(BUILD)/nova-freertos.bin
+all: $(BUILD)/nova-freertos.bin $(BUILD)/freertos-guest.img
 	@echo
 	@echo "Boot image : $(BUILD)/nova-freertos.bin (load at $(BOOT_IMAGE_PHYS), enter at EL2/EL3)"
+	@echo "Guest image: $(BUILD)/freertos-guest.img (load at $(BOOT_GUEST_PHYS))"
 	@echo "Run in QEMU: make qemu"
 
 # ---------------------------------------------------------------------------
@@ -112,12 +113,19 @@ $(GUEST_BLD)/guest.elf: $(GUEST_OBJ) $(GUEST_BLD)/guest.ld
 $(GUEST_BLD)/guest.bin: $(GUEST_BLD)/guest.elf
 	$(OBJCOPY) -O binary $< $@
 
+# Separate guest image: header (load/entry/size/checksum/layout) + flat binary
+$(BUILD)/freertos-guest.img: $(GUEST_BLD)/guest.elf $(GUEST_BLD)/guest.bin $(GEN)/guest_config.h tools/mkguestimg.py
+	$(PYTHON) tools/mkguestimg.py $(GUEST_BLD)/guest.elf $(GUEST_BLD)/guest.bin $(GEN)/guest_config.h $@
+
+.PHONY: guest
+guest: $(BUILD)/freertos-guest.img
+
 # ---------------------------------------------------------------------------
 # VMM (NOVA root task)
 # ---------------------------------------------------------------------------
 VMM_BLD    := $(BUILD)/vmm
 VMM_CFLAGS := $(COMMON_CFLAGS) -mno-outline-atomics -Ivmm
-VMM_SRC    := vmm/main.c vmm/console.c vmm/vdev.c common/lib.c vmm/start.S vmm/guest_image.S
+VMM_SRC    := vmm/main.c vmm/console.c vmm/vdev.c common/lib.c vmm/start.S
 VMM_OBJ    := $(addprefix $(VMM_BLD)/,$(addsuffix .o,$(notdir $(basename $(VMM_SRC)))))
 
 $(VMM_BLD)/%.o: vmm/%.c $(GEN)/vmm_config.h vmm/*.h | $(VMM_BLD)
@@ -128,9 +136,6 @@ $(VMM_BLD)/lib.o: common/lib.c common/lib.h | $(VMM_BLD)
 
 $(VMM_BLD)/start.o: vmm/start.S | $(VMM_BLD)
 	$(CC) $(VMM_CFLAGS) -c $< -o $@
-
-$(VMM_BLD)/guest_image.o: vmm/guest_image.S $(GUEST_BLD)/guest.bin | $(VMM_BLD)
-	$(CC) $(VMM_CFLAGS) -DGUEST_BIN='"$(GUEST_BLD)/guest.bin"' -c $< -o $@
 
 $(BUILD)/root.elf: $(VMM_OBJ) vmm/vmm.ld
 	$(CC) -nostdlib -static -Wl,--build-id=none -Wl,-z,max-page-size=4096 -Wl,-T,vmm/vmm.ld -Wl,-Map,$(VMM_BLD)/root.map $(VMM_OBJ) -lgcc -o $@
@@ -156,9 +161,9 @@ BOOTGEN   ?= $(VITIS)/bin/bootgen
 BASE_BOOT ?= $(VITIS)/base_platforms/xilinx_zcu102_base_202420_1/sw/xilinx_zcu102_base_202420_1/boot
 
 .PHONY: bootbin
-bootbin: $(BUILD)/sd/BOOT.BIN $(BUILD)/sd/nova-freertos.bin
+bootbin: $(BUILD)/sd/BOOT.BIN $(BUILD)/sd/nova-freertos.bin $(BUILD)/sd/freertos-guest.img
 	@echo
-	@echo "Copy $(BUILD)/sd/BOOT.BIN and $(BUILD)/sd/nova-freertos.bin to the SD card's FAT partition."
+	@echo "Copy BOOT.BIN, nova-freertos.bin and freertos-guest.img from $(BUILD)/sd/ to the SD card's FAT partition."
 
 $(BUILD)/sd/boot.bif: Makefile
 	@mkdir -p $(@D)
@@ -177,15 +182,23 @@ $(BUILD)/sd/nova-freertos.bin: $(BUILD)/nova-freertos.bin
 	@mkdir -p $(@D)
 	cp $< $@
 
+$(BUILD)/sd/freertos-guest.img: $(BUILD)/freertos-guest.img
+	@mkdir -p $(@D)
+	cp $< $@
+
 # ---------------------------------------------------------------------------
 # QEMU (upstream xlnx-zcu102 model with EL2; UART0 and UART1 both on stdio)
 # ---------------------------------------------------------------------------
+# Guest image QEMU loads at boot.guest_addr (override to try another guest build)
+QEMU_GUEST ?= $(BUILD)/freertos-guest.img
+
 QEMU_ARGS := -M xlnx-zcu102,virtualization=on -m 4G -nographic -no-reboot \
              -chardev stdio,id=con,mux=on,signal=off -serial chardev:con -serial chardev:con -mon chardev=con \
-             -device loader,file=$(BUILD)/nova-freertos.elf,cpu-num=0
+             -device loader,file=$(BUILD)/nova-freertos.elf,cpu-num=0 \
+             -device loader,file=$(QEMU_GUEST),addr=$(BOOT_GUEST_PHYS),force-raw=on
 
 .PHONY: qemu
-qemu: $(BUILD)/nova-freertos.bin
+qemu: $(BUILD)/nova-freertos.bin $(BUILD)/freertos-guest.img
 ifeq ($(QEMU_SECS),0)
 	$(QEMU) $(QEMU_ARGS)
 else

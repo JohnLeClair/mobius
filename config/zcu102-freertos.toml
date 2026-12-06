@@ -23,6 +23,7 @@ cmdline   = ""                   # NOVA options: nosmmu, nouart, ... (space sepa
 
 [boot]
 image_addr = 0x1000_0000         # where U-Boot / QEMU places build/nova-freertos.bin (2 MiB aligned)
+guest_addr = 0x1100_0000         # where U-Boot / QEMU places build/freertos-guest.img (the VM)
 
 [vmm]
 console = "uart0"                # VMM (root task) log output: uart0 | uart1 | none

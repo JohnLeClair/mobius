@@ -8,6 +8,9 @@
  *   - The root EC (on the boot CPU) builds the guest protection domain:
  *     object/host/guest spaces, guest RAM + GICV mappings, the guest image,
  *     one vCPU pinned to CFG_VM_CPU, and its scheduling context.
+ *   - The guest is a separate file (freertos-guest.img, see
+ *     tools/mkguestimg.py) that the bootloader places at CFG_BOOT_GUEST_PHYS.
+ *     The VMM checks its header and copies the binary into guest RAM.
  *   - A local "exit handler" EC on CFG_VM_CPU owns one portal per vCPU event.
  *     NOVA turns every guest exit (MMIO data abort, WFI, virtual timer, ...)
  *     into an IPC to that portal, transferring the guest state selected by
@@ -30,6 +33,7 @@
 #define VA_UART_VMM     0x21000000UL    /* VMM log UART */
 #define VA_UART_VM      0x21010000UL    /* guest console backend UART */
 #define VA_GUEST_LOAD   0x100000000UL   /* temporary window onto guest RAM */
+#define VA_GUEST_IMG    0x180000000UL   /* temporary window onto the guest image file */
 
 #define PAGE            4096UL
 #define VM_EVT_BASE     0               /* event portal base in the guest object space */
@@ -39,7 +43,6 @@
 #define SPSR_EL1H_DAIF  0x3c5ULL
 #define SCTLR_EL1_RESET 0x30d00800ULL
 
-extern char guest_image_start[], guest_image_end[];
 extern char exit_stack_top[];
 extern void vm_exit_entry (void);
 
@@ -57,6 +60,7 @@ static unsigned long sel_max;
 static unsigned long sel_next = 64;
 static unsigned long sel_nova_hst, sel_root_hst, sel_sm_block, sel_sm_wfi;
 static unsigned long sel_gpd, sel_gobj, sel_ghst, sel_ggst, sel_vcpu, sel_vsc, sel_exit_ec;
+static uint64_t guest_entry;            /* from the guest image header */
 
 static struct vuart vuart;
 static struct uart  vm_uart;
@@ -140,13 +144,13 @@ static uint32_t vm_startup (void)
 {
     memset (utcb, 0, sizeof (*utcb));
 
-    utcb->el2.elr   = CFG_VM_RAM_GPA;           /* image starts with its vector table: b _boot */
+    utcb->el2.elr   = guest_entry;              /* from the guest image header */
     utcb->el2.spsr  = SPSR_EL1H_DAIF;           /* EL1h, interrupts masked */
     utcb->el2.hcr   = HCR_RW;                   /* AArch64 EL1; NOVA adds VM/IMO/FMO/TWI/... */
     utcb->el1.sctlr = SCTLR_EL1_RESET;          /* MMU and caches off */
     utcb->sel.gst   = sel_ggst;                 /* attach the guest space (stage-2 tables) */
 
-    vmm_log ("vCPU of '%s' started on core %u at %#lx\n", CFG_VM_NAME, CFG_VM_CPU, CFG_VM_RAM_GPA);
+    vmm_log ("vCPU of '%s' started on core %u at %#llx\n", CFG_VM_NAME, CFG_VM_CPU, (unsigned long long)guest_entry);
 
     return MTD_GPR | MTD_EL2_ELR_SPSR | MTD_EL2_HCR | MTD_EL1_SCTLR | MTD_EL1_VBAR | MTD_EL1_SP |
            MTD_EL1_ELR_SPSR | MTD_EL1_TTBR | MTD_EL1_TCR | MTD_EL1_MAIR | MTD_TMR | MTD_GIC |
@@ -388,26 +392,121 @@ static void setup_guest_pd (void)
     /* The virtual UART and GICD pages stay unmapped: accesses trap to the VMM */
 }
 
+/* Mobius guest image header, written by tools/mkguestimg.py */
+struct guest_img_hdr
+{
+    char     magic[8];          /* "MOBIUSVM" */
+    uint32_t version;           /* 1 */
+    uint32_t hdr_size;          /* 128 */
+    uint64_t payload_size;      /* bytes of flat binary after the header */
+    uint64_t load;              /* guest-physical link address of the binary */
+    uint64_t entry;             /* guest-physical entry point */
+    uint64_t footprint;         /* memory used from load (incl. .bss / stacks) */
+    uint64_t ram_size;          /* guest RAM size it was built for */
+    uint64_t uart_gpa;          /* virtual UART address it was built for */
+    uint32_t payload_crc;       /* CRC-32 of the binary */
+    uint32_t hdr_crc;           /* CRC-32 of bytes 0x00..0x43 */
+    char     name[24];
+};
+
+_Static_assert (sizeof (struct guest_img_hdr) == 0x60, "guest image header layout");
+
+#define GUEST_HDR_SIZE  128
+
+static uint32_t crc32 (void const *data, uint64_t len)
+{
+    static uint32_t table[256];
+    uint8_t const *p = data;
+    uint32_t crc = ~0u;
+
+    if (!table[1])
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (unsigned k = 0; k < 8; k++)
+                c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+
+    while (len--)
+        crc = table[(crc ^ *p++) & 0xff] ^ (crc >> 8);
+
+    return ~crc;
+}
+
+static void __attribute__((noreturn)) bad_image (char const *why)
+{
+    vmm_log ("FATAL: guest image at phys %#lx: %s\n", CFG_BOOT_GUEST_PHYS, why);
+    halt();
+}
+
 static void load_guest_image (void)
 {
-    uint64_t const size = (uint64_t)(guest_image_end - guest_image_start);
-    uint64_t const win  = (size + 0x1fffff) & ~0x1fffffUL;
+    /*
+     * Read the image through a non-cacheable window: the bootloader wrote it
+     * with its caches on and has cleaned them to DRAM since. The same window
+     * type is used to write guest RAM, because the guest starts with its MMU
+     * (and therefore its caches) off and must find the data in DRAM.
+     */
+    map_phys (sel_root_hst, CFG_BOOT_GUEST_PHYS, VA_GUEST_IMG, PAGE, MEM_R, MAD_NC, 0, "map guest image header");
+    struct guest_img_hdr h;
+    memcpy (&h, (void const *)VA_GUEST_IMG, sizeof (h));
+    map_phys (sel_root_hst, CFG_BOOT_GUEST_PHYS, VA_GUEST_IMG, PAGE, 0, MAD_NC, 0, "unmap guest image header");
 
-    if (size > CFG_VM_RAM_SIZE) {
-        vmm_log ("FATAL: guest image (%llu bytes) larger than guest RAM\n", (unsigned long long)size);
-        halt();
+    if (memcmp (h.magic, "MOBIUSVM", 8))
+        bad_image ("no guest image found: load freertos-guest.img there before starting NOVA");
+    if (h.version != 1 || h.hdr_size != GUEST_HDR_SIZE)
+        bad_image ("unsupported image header version");
+    if (crc32 (&h, offsetof (struct guest_img_hdr, hdr_crc)) != h.hdr_crc)
+        bad_image ("header checksum mismatch");
+
+    h.name[sizeof (h.name) - 1] = 0;
+    vmm_log ("guest image '%s': %llu bytes, load %#llx, entry %#llx, built for %llu MiB RAM\n",
+             h.name, (unsigned long long)h.payload_size, (unsigned long long)h.load,
+             (unsigned long long)h.entry, (unsigned long long)(h.ram_size >> 20));
+
+    /* The binary is linked for one memory layout; refuse anything else */
+    if (h.load != CFG_VM_RAM_GPA) {
+        vmm_log ("FATAL: guest is linked at %#llx, but vm.memory.guest_base is %#lx\n",
+                 (unsigned long long)h.load, CFG_VM_RAM_GPA);
+        bad_image ("built for a different configuration: rebuild it from the same TOML file");
     }
+    if (h.ram_size != CFG_VM_RAM_SIZE) {
+        vmm_log ("FATAL: guest was built for %llu MiB of RAM, but vm.memory.size is %lu MiB\n",
+                 (unsigned long long)(h.ram_size >> 20), CFG_VM_RAM_SIZE >> 20);
+        bad_image ("built for a different configuration: rebuild it from the same TOML file");
+    }
+    if (h.uart_gpa != CFG_VM_CON_GPA) {
+        vmm_log ("FATAL: guest expects its UART at %#llx, but vm.console.guest_addr is %#lx\n",
+                 (unsigned long long)h.uart_gpa, CFG_VM_CON_GPA);
+        bad_image ("built for a different configuration: rebuild it from the same TOML file");
+    }
+    if (!h.payload_size || h.payload_size > h.footprint || h.footprint > CFG_VM_RAM_SIZE ||
+        GUEST_HDR_SIZE + h.payload_size > CFG_GUEST_IMG_MAX)
+        bad_image ("image size does not fit guest RAM");
+    if (h.entry < h.load || h.entry >= h.load + h.payload_size)
+        bad_image ("entry point outside the image");
 
-    /* Non-cacheable window: the guest starts with its MMU off and must see the data in DRAM */
+    /* Copy the binary into guest RAM and check it */
+    uint64_t const img_size = GUEST_HDR_SIZE + h.payload_size;
+    uint64_t const win      = (h.payload_size + 0x1fffff) & ~0x1fffffUL;
+
+    map_phys (sel_root_hst, CFG_BOOT_GUEST_PHYS, VA_GUEST_IMG, img_size, MEM_R, MAD_NC, 0, "map guest image");
     map_phys (sel_root_hst, CFG_VM_RAM_PHYS, VA_GUEST_LOAD, win, MEM_R | MEM_W, MAD_NC, hip->mco_hst, "map load window");
-    memcpy ((void *)VA_GUEST_LOAD, guest_image_start, size);
+
+    memcpy ((void *)VA_GUEST_LOAD, (void const *)(VA_GUEST_IMG + GUEST_HDR_SIZE), h.payload_size);
     barrier_full();                             /* data reached DRAM before the guest runs */
+    uint32_t const crc = crc32 ((void const *)VA_GUEST_LOAD, h.payload_size);
 
-    /* Revoke the window again (zero permissions -> null capability) */
+    /* Revoke both windows again (zero permissions -> null capability) */
     map_phys (sel_root_hst, CFG_VM_RAM_PHYS, VA_GUEST_LOAD, win, 0, MAD_NC, hip->mco_hst, "unmap load window");
+    map_phys (sel_root_hst, CFG_BOOT_GUEST_PHYS, VA_GUEST_IMG, img_size, 0, MAD_NC, 0, "unmap guest image");
 
-    vmm_log ("loaded guest image: %llu bytes -> phys %#lx (guest %#lx)\n",
-             (unsigned long long)size, CFG_VM_RAM_PHYS, CFG_VM_RAM_GPA);
+    if (crc != h.payload_crc)
+        bad_image ("checksum mismatch (corrupt or truncated file)");
+
+    guest_entry = h.entry;
+    vmm_log ("loaded guest image: %llu bytes -> phys %#lx (guest %#lx), checksum ok\n",
+             (unsigned long long)h.payload_size, CFG_VM_RAM_PHYS, CFG_VM_RAM_GPA);
 }
 
 static void setup_vcpu (void)

@@ -32,9 +32,10 @@ In an existing clone without NOVA, run `git submodule update --init`. NOVA is
 built **unmodified** from that submodule with the compiler it requires (see
 [Toolchains](#toolchains)).
 
-The ready-to-boot image `build/sd/nova-freertos.bin` is committed for anyone
-who wants to try the board without building. Refresh it with `make bootbin`
-before committing a new version. `BOOT.BIN` is **not**
+The ready-to-boot images `build/sd/nova-freertos.bin` and
+`build/sd/freertos-guest.img` are committed for anyone who wants to try the
+board without building. Refresh them with `make bootbin` before committing a
+new version. `BOOT.BIN` is **not**
 committed. Build it locally with `make bootbin` (see "Booting on a ZCU102
 board"), or use any `BOOT.BIN` whose U-Boot runs at EL2.
 
@@ -136,11 +137,25 @@ make
 make qemu
 ```
 
-`make` produces `build/nova-freertos.bin` (and `.elf`), a single image that
-contains the boot shim, NOVA, and the root task with the FreeRTOS guest inside
-it. `make qemu` boots it on QEMU's ZCU102 model with EL2 enabled; UART0 and
+`make` produces two files:
+
+| File | Contents | Loaded at |
+|---|---|---|
+| `build/nova-freertos.bin` (and `.elf`) | boot shim, NOVA, and the root task (VMM) | `boot.image_addr` (0x10000000) |
+| `build/freertos-guest.img` | the FreeRTOS guest: a 128-byte header plus its flat binary | `boot.guest_addr` (0x11000000) |
+
+The guest is a separate file, so it can be rebuilt and replaced without
+rebuilding NOVA or the VMM (`make guest` builds only the guest). Its header
+records the memory layout the guest was built for: load address, RAM size
+and virtual UART address. The VMM refuses a guest built for a different
+layout and prints which setting differs. It also refuses a guest whose
+checksum doesn't match. Settings the guest keeps to itself, such as `tick_hz`
+and `heap_size`, can differ between guests.
+
+`make qemu` boots both files on QEMU's ZCU102 model with EL2 enabled; UART0 and
 UART1 both print to the terminal (quit with `Ctrl-A x`). Use
-`make qemu QEMU_SECS=10` for a run with a time limit.
+`make qemu QEMU_SECS=10` for a run with a time limit, and
+`make qemu QEMU_GUEST=path/to/freertos-guest.img` to run another guest build.
 
 To build from a different configuration:
 
@@ -171,6 +186,7 @@ NOVA Microhypervisor #ec4a879-0x0 (aarch64): ... [gcc 15.2.1]
 | `nova.load_addr` | where the shim relocates NOVA (16 MiB aligned; NOVA claims 64 MiB) |
 | `nova.cmdline` | NOVA options, e.g. `nosmmu`, `nouart` |
 | `boot.image_addr` | load address of `nova-freertos.bin` (2 MiB aligned) |
+| `boot.guest_addr` | load address of `freertos-guest.img` (4 KiB aligned; header + `vm.memory.size` reserved) |
 | `vmm.console` | VMM log UART: `uart0`, `uart1` or `none` |
 | `vm.name` | partition name (used as the console prefix) |
 | `vm.cpu` | **physical core** the vCPU is pinned to |
@@ -205,7 +221,8 @@ multi-line strings with an error.
 ## How it works
 
 **Boot** (`boot/shim.S`). The image is entered at EL2 (U-Boot) or EL3 (QEMU).
-The shim copies NOVA to `nova.load_addr`, cleans the caches to the point of
+The shim first checks that a guest image is at `boot.guest_addr`. If not, it
+prints how to load one and returns to U-Boot. It then copies NOVA to `nova.load_addr`, cleans the caches to the point of
 coherency, and enters NOVA through the **Multiboot v2** protocol, passing the
 command line and the root-task ELF as the first module. Two reasons for the shim:
 NOVA's default link address for this board runs past the end of the 2 GiB low
@@ -216,13 +233,16 @@ the root image ends, so it can't load a root task.
 1. takes the NOVA host space capability and maps the UART(s) it needs;
 2. creates the guest protection domain with its object, host and guest spaces;
 3. maps guest RAM (write-back) and the GIC-400 **GICV** (as the guest's GICC);
-4. copies the embedded FreeRTOS image into guest RAM through a temporary
-   non-cacheable window, then removes that window;
+4. reads the guest image header at `boot.guest_addr`, checks it against the
+   configuration (load address, RAM size, virtual UART address, size limits,
+   header and binary checksums), copies the binary into guest RAM through
+   temporary non-cacheable windows, then removes them;
 5. creates an exit-handler EC on `vm.cpu` with one portal per vCPU event,
    delegated into the guest's object space at the event base;
 6. creates the vCPU (`vm.cpu`) and its scheduling context (`priority`,
    `budget_ms`). Creating the scheduling context triggers the STARTUP event,
-   whose reply sets PC, SPSR, HCR (AArch64 EL1) and attaches the guest space.
+   whose reply sets PC (the header's entry point), SPSR, HCR (AArch64 EL1) and
+   attaches the guest space.
 
 The exit handler deals with:
 - **Data aborts** on the unmapped virtual-UART and vGICD pages. It decodes the
@@ -281,9 +301,9 @@ make bootbin
 
 It writes `build/sd/BOOT.BIN` (FSBL, PMU firmware, ATF at EL3, U-Boot at
 EL2) from the ZCU102 base platform that ships with Vitis 2024.2
-(`$(VITIS)/base_platforms/xilinx_zcu102_base_202420_1`), plus a copy of
-`nova-freertos.bin`. No bitstream is included, because the design doesn't use
-the PL. Copy both files to the FAT partition of the SD card and set the board
+(`$(VITIS)/base_platforms/xilinx_zcu102_base_202420_1`), plus copies of
+`nova-freertos.bin` and `freertos-guest.img`. No bitstream is included, because
+the design doesn't use the PL. Copy all three files to the FAT partition of the SD card and set the board
 to SD boot mode (ZCU102 SW6: ON-OFF-OFF-OFF). To use your own boot components
 instead, make sure U-Boot's BIF line has `exception_level=el-2`, as
 `build/sd/boot.bif` does.
@@ -291,9 +311,12 @@ instead, make sure U-Boot's BIF line has `exception_level=el-2`, as
 At the U-Boot prompt (stop autoboot with a key press):
 
 ```
-fatload mmc 0 0x10000000 nova-freertos.bin      # or: tftpboot 0x10000000 nova-freertos.bin
+fatload mmc 0 0x11000000 freertos-guest.img     # the VM, at boot.guest_addr
+fatload mmc 0 0x10000000 nova-freertos.bin      # NOVA + VMM, at boot.image_addr
 booti 0x10000000 - ${fdtcontroladdr}
 ```
+
+(`tftpboot` works in place of `fatload` for either file.)
 
 `booti` needs a device tree argument. The shim ignores it, so U-Boot's own
 (`${fdtcontroladdr}`) will do. The image must be loaded at `boot.image_addr`
@@ -303,7 +326,7 @@ refuses, with a message, to run from anywhere else.
 To boot it automatically, set U-Boot's boot command:
 
 ```
-setenv bootcmd 'fatload mmc 0 0x10000000 nova-freertos.bin && booti 0x10000000 - ${fdtcontroladdr}'
+setenv bootcmd 'fatload mmc 0 0x11000000 freertos-guest.img && fatload mmc 0 0x10000000 nova-freertos.bin && booti 0x10000000 - ${fdtcontroladdr}'
 saveenv
 ```
 
@@ -317,10 +340,11 @@ used only by the guest (`backend: uart1`) is programmed by the VMM for 115200
 
 ## Status and limitations
 
-- Runs on a physical ZCU102 (Rev 1.0, zu9eg) with the default configuration,
-  started by `booti` from U-Boot 2024.01 at EL2 (Vitis 2024.2 base-platform
-  `BOOT.BIN`). That board run used the earlier GCC 13 + patches build of NOVA
-  (tag `initial-test-blob`). The vanilla GCC 15.2 build has been tested in QEMU
+- The single-file version (git tag `initial-test-blob`: guest embedded in the
+  VMM, NOVA built with GCC 13 + patches) runs on a physical ZCU102 (Rev 1.0,
+  zu9eg) with the default configuration, started by `booti` from U-Boot
+  2024.01 at EL2 (Vitis 2024.2 base-platform `BOOT.BIN`). The vanilla GCC 15.2
+  NOVA build and the separate guest image have been tested in QEMU
   only so far.
 - Tested on QEMU's `xlnx-zcu102` model, entered at EL3 and at EL2 (GIC-400 with virtualization
   extensions, 4 cores): default config, and an alternate one with core 3,
@@ -329,8 +353,14 @@ used only by the guest (`backend: uart1`) is programmed by the VMM for 115200
 - One VM with one vCPU. The vGICD models the register file and only the
   virtual-timer PPI is injected; no devices are passed through to the guest.
 - The virtual console is output only (the guest sees an always-empty RX FIFO).
-- The guest image is embedded in the root task, so changing the guest means
-  running `make` again (it's all one build).
+- The guest must be built from the same memory layout as the VMM
+  (`vm.memory`, `vm.console.guest_addr`). The VMM checks this at boot and
+  refuses a mismatched guest. The console prefix and the VM name in the VMM's
+  log come from the VMM's configuration, not from the guest image.
+- U-Boot isn't told about the guest image's memory, so nothing stops it from
+  placing something else there (for example, when relocating the device tree
+  for `booti`). In practice it uses the top of RAM. If that ever changes, the
+  VMM's checksum check catches it.
 
 ## Layout
 
@@ -339,6 +369,7 @@ config/zcu102-freertos.toml   partition configuration
 tools/novacfg.py              TOML validation + header/make generation
 tools/minitoml.py             bundled TOML reader (used when tomllib/tomli are absent)
 tools/nova_entry.py           relocated NOVA entry point helper
+tools/mkguestimg.py           builds freertos-guest.img (header + guest binary)
 boot/                         boot shim (Multiboot v2 handoff, NOVA relocation)
 vmm/                          NOVA root task: setup, exit handling, vUART/vGICD
 guest/                        FreeRTOS config, port layer, startup, platform, app

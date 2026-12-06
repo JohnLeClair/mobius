@@ -1,7 +1,7 @@
 #
 # NOVA microhypervisor + FreeRTOS guest for the Xilinx ZCU102
 #
-#   make                 build build/nova-freertos.{elf,bin}
+#   make                 build build/mobius.{elf,bin} and build/freertos-guest.img
 #   make qemu            boot it in QEMU (xlnx-zcu102 machine, EL2 enabled)
 #   make CONFIG=my.toml  use another partition configuration
 #   make bootbin         SD-card BOOT.BIN (U-Boot at EL2) + image in build/sd/
@@ -14,8 +14,14 @@
 CONFIG    ?= config/zcu102-freertos.toml
 BUILD     ?= build
 
+# Two toolchains (the programs are never linked together, see README):
+#   NOVA_CROSS  NOVA itself: GCC >= 14.4 / binutils >= 2.45, as NOVA requires
+#               (Arm GNU Toolchain 15.2.Rel1, installed as described in README)
+#   CROSS       FreeRTOS guest, VMM and boot shim: the Vitis 2024.2 GCC 13.3
 VITIS     ?= /tools/Xilinx/Vitis/2024.2
 CROSS     ?= $(VITIS)/gnu/aarch64/lin/aarch64-none/bin/aarch64-none-elf-
+ARM_GCC   ?= $(HOME)/tools/arm-gnu-toolchain-15.2.rel1-x86_64-aarch64-none-elf
+NOVA_CROSS ?= $(ARM_GCC)/bin/aarch64-none-elf-
 FREERTOS  ?= $(VITIS)/data/embeddedsw/ThirdParty/bsp/freertos10_xilinx_v1_16/src/Source
 QEMU      ?= qemu-system-aarch64
 QEMU_SECS ?= 0
@@ -47,9 +53,10 @@ COMMON_CFLAGS := -march=armv8-a -mtune=cortex-a53 -O2 -g -std=gnu11 -ffreestandi
                  -fno-stack-protector -fno-asynchronous-unwind-tables -mgeneral-regs-only \
                  -Wall -Wextra -Wno-unused-parameter -Icommon -I$(GEN)
 
-all: $(BUILD)/nova-freertos.bin
+all: $(BUILD)/mobius.bin $(BUILD)/freertos-guest.img
 	@echo
-	@echo "Boot image : $(BUILD)/nova-freertos.bin (load at $(BOOT_IMAGE_PHYS), enter at EL2/EL3)"
+	@echo "Boot image : $(BUILD)/mobius.bin (load at $(BOOT_IMAGE_PHYS), enter at EL2/EL3)"
+	@echo "Guest image: $(BUILD)/freertos-guest.img (load at $(BOOT_GUEST_PHYS))"
 	@echo "Run in QEMU: make qemu"
 
 # ---------------------------------------------------------------------------
@@ -58,16 +65,18 @@ all: $(BUILD)/nova-freertos.bin
 .PHONY: nova
 nova: $(NOVA_ELF)
 
-# NOVA asks for gcc >= 14.4 / binutils >= 2.45; Vitis 2024.2 ships gcc 13.3 / binutils 2.42.
-# patches/ makes NOVA build and run correctly with that toolchain (applied once, idempotent).
+# NOVA is built unmodified from the NOVA/ submodule with its own makefile and
+# NOVA_CROSS. A change of NOVA_CROSS rebuilds NOVA from scratch (its makefile
+# doesn't track the compiler).
 $(NOVA_ELF): $(GEN)/config.mk FORCE
-	@for p in patches/*.patch; do \
-	    patch -d NOVA -p1 -R --dry-run -s -f < $$p >/dev/null 2>&1 || { echo "Applying $$p"; patch -d NOVA -p1 -s -f < $$p || exit 1; }; \
-	done
-	$(MAKE) -C NOVA ARCH=aarch64 BOARD=$(BOARD) PREFIX_aarch64=$(CROSS) BLD_DIR=$(NOVA_BLD) $(NOVA_ELF)
+	@test -x $(NOVA_CROSS)gcc || { echo "*** NOVA compiler not found: $(NOVA_CROSS)gcc"; \
+	    echo "*** Install the Arm GNU Toolchain 15.2.Rel1 (see README.md, 'Toolchains') or set NOVA_CROSS=..."; exit 1; }
+	@mkdir -p $(NOVA_BLD)
+	@echo '$(NOVA_CROSS)' | cmp -s - $(NOVA_BLD)/.cross || { rm -rf $(NOVA_BLD); mkdir -p $(NOVA_BLD); echo '$(NOVA_CROSS)' > $(NOVA_BLD)/.cross; }
+	$(MAKE) -C NOVA ARCH=aarch64 BOARD=$(BOARD) PREFIX_aarch64=$(NOVA_CROSS) BLD_DIR=$(NOVA_BLD) $(NOVA_ELF)
 
 $(NOVA_BIN): $(NOVA_ELF)
-	$(OBJCOPY) -O binary $< $@
+	$(NOVA_CROSS)objcopy -O binary $< $@
 
 # NOVA's entry point after relocation to NOVA_PHYS (entry - lowest loaded physical address)
 NOVA_ENTRY = $(shell $(PYTHON) tools/nova_entry.py $(NOVA_ELF) $(NOVA_PHYS))
@@ -104,12 +113,19 @@ $(GUEST_BLD)/guest.elf: $(GUEST_OBJ) $(GUEST_BLD)/guest.ld
 $(GUEST_BLD)/guest.bin: $(GUEST_BLD)/guest.elf
 	$(OBJCOPY) -O binary $< $@
 
+# Separate guest image: header (load/entry/size/checksum/layout) + flat binary
+$(BUILD)/freertos-guest.img: $(GUEST_BLD)/guest.elf $(GUEST_BLD)/guest.bin $(GEN)/guest_config.h tools/mkguestimg.py
+	$(PYTHON) tools/mkguestimg.py $(GUEST_BLD)/guest.elf $(GUEST_BLD)/guest.bin $(GEN)/guest_config.h $@
+
+.PHONY: guest
+guest: $(BUILD)/freertos-guest.img
+
 # ---------------------------------------------------------------------------
 # VMM (NOVA root task)
 # ---------------------------------------------------------------------------
 VMM_BLD    := $(BUILD)/vmm
 VMM_CFLAGS := $(COMMON_CFLAGS) -mno-outline-atomics -Ivmm
-VMM_SRC    := vmm/main.c vmm/console.c vmm/vdev.c common/lib.c vmm/start.S vmm/guest_image.S
+VMM_SRC    := vmm/main.c vmm/console.c vmm/vdev.c common/lib.c vmm/start.S
 VMM_OBJ    := $(addprefix $(VMM_BLD)/,$(addsuffix .o,$(notdir $(basename $(VMM_SRC)))))
 
 $(VMM_BLD)/%.o: vmm/%.c $(GEN)/vmm_config.h vmm/*.h | $(VMM_BLD)
@@ -121,9 +137,6 @@ $(VMM_BLD)/lib.o: common/lib.c common/lib.h | $(VMM_BLD)
 $(VMM_BLD)/start.o: vmm/start.S | $(VMM_BLD)
 	$(CC) $(VMM_CFLAGS) -c $< -o $@
 
-$(VMM_BLD)/guest_image.o: vmm/guest_image.S $(GUEST_BLD)/guest.bin | $(VMM_BLD)
-	$(CC) $(VMM_CFLAGS) -DGUEST_BIN='"$(GUEST_BLD)/guest.bin"' -c $< -o $@
-
 $(BUILD)/root.elf: $(VMM_OBJ) vmm/vmm.ld
 	$(CC) -nostdlib -static -Wl,--build-id=none -Wl,-z,max-page-size=4096 -Wl,-T,vmm/vmm.ld -Wl,-Map,$(VMM_BLD)/root.map $(VMM_OBJ) -lgcc -o $@
 
@@ -133,10 +146,10 @@ $(BUILD)/root.elf: $(VMM_OBJ) vmm/vmm.ld
 $(BUILD)/shim.o: boot/shim.S $(GEN)/boot_config.h $(BUILD)/root.elf $(NOVA_BIN)
 	$(CC) -I$(GEN) -DNOVA_ENTRY=$(NOVA_ENTRY) -DROOT_ELF='"$(BUILD)/root.elf"' -DNOVA_BIN='"$(NOVA_BIN)"' -c $< -o $@
 
-$(BUILD)/nova-freertos.elf: $(BUILD)/shim.o boot/shim.ld
+$(BUILD)/mobius.elf: $(BUILD)/shim.o boot/shim.ld
 	$(CC) -nostdlib -static -Wl,--build-id=none -Wl,--defsym=BOOT_IMAGE_PHYS=$(BOOT_IMAGE_PHYS) -Wl,-T,boot/shim.ld $< -o $@
 
-$(BUILD)/nova-freertos.bin: $(BUILD)/nova-freertos.elf
+$(BUILD)/mobius.bin: $(BUILD)/mobius.elf
 	$(OBJCOPY) -O binary $< $@
 
 # ---------------------------------------------------------------------------
@@ -148,9 +161,9 @@ BOOTGEN   ?= $(VITIS)/bin/bootgen
 BASE_BOOT ?= $(VITIS)/base_platforms/xilinx_zcu102_base_202420_1/sw/xilinx_zcu102_base_202420_1/boot
 
 .PHONY: bootbin
-bootbin: $(BUILD)/sd/BOOT.BIN $(BUILD)/sd/nova-freertos.bin
+bootbin: $(BUILD)/sd/BOOT.BIN $(BUILD)/sd/mobius.bin $(BUILD)/sd/freertos-guest.img
 	@echo
-	@echo "Copy $(BUILD)/sd/BOOT.BIN and $(BUILD)/sd/nova-freertos.bin to the SD card's FAT partition."
+	@echo "Copy BOOT.BIN, mobius.bin and freertos-guest.img from $(BUILD)/sd/ to the SD card's FAT partition."
 
 $(BUILD)/sd/boot.bif: Makefile
 	@mkdir -p $(@D)
@@ -165,19 +178,27 @@ $(BUILD)/sd/boot.bif: Makefile
 $(BUILD)/sd/BOOT.BIN: $(BUILD)/sd/boot.bif
 	$(BOOTGEN) -arch zynqmp -image $< -o $@ -w on
 
-$(BUILD)/sd/nova-freertos.bin: $(BUILD)/nova-freertos.bin
+$(BUILD)/sd/mobius.bin: $(BUILD)/mobius.bin
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD)/sd/freertos-guest.img: $(BUILD)/freertos-guest.img
 	@mkdir -p $(@D)
 	cp $< $@
 
 # ---------------------------------------------------------------------------
 # QEMU (upstream xlnx-zcu102 model with EL2; UART0 and UART1 both on stdio)
 # ---------------------------------------------------------------------------
+# Guest image QEMU loads at boot.guest_addr (override to try another guest build)
+QEMU_GUEST ?= $(BUILD)/freertos-guest.img
+
 QEMU_ARGS := -M xlnx-zcu102,virtualization=on -m 4G -nographic -no-reboot \
              -chardev stdio,id=con,mux=on,signal=off -serial chardev:con -serial chardev:con -mon chardev=con \
-             -device loader,file=$(BUILD)/nova-freertos.elf,cpu-num=0
+             -device loader,file=$(BUILD)/mobius.elf,cpu-num=0 \
+             -device loader,file=$(QEMU_GUEST),addr=$(BOOT_GUEST_PHYS),force-raw=on
 
 .PHONY: qemu
-qemu: $(BUILD)/nova-freertos.bin
+qemu: $(BUILD)/mobius.bin $(BUILD)/freertos-guest.img
 ifeq ($(QEMU_SECS),0)
 	$(QEMU) $(QEMU_ARGS)
 else

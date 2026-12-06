@@ -1,16 +1,19 @@
 /*
  * NOVA boot shim for the ZCU102
  *
- * Produces a single flat image (build/nova-freertos.bin) that a bootloader
+ * Produces a single flat image (build/mobius.bin) that a bootloader
  * (U-Boot "booti", JTAG/XSDB, or QEMU's generic loader) can place at
- * BOOT_IMAGE_PHYS and jump to at EL2 (or EL3). The shim:
+ * BOOT_IMAGE_PHYS and jump to at EL2 (or EL3). The FreeRTOS guest is a
+ * separate file (freertos-guest.img) loaded at CFG_BOOT_GUEST_PHYS. The shim:
  *
+ *   0. checks that a guest image is present (while it can still return to
+ *      the bootloader with a message),
  *   1. copies the NOVA microhypervisor (raw binary) to NOVA_PHYS, which must
  *      be 16 MiB aligned and backed by 64 MiB of RAM (NOVA's default link
  *      address on this board would extend past the end of low DDR),
  *   2. cleans + invalidates the data cache to the PoC for everything NOVA
  *      reads before it enables its own MMU (NOVA image, Multiboot info, root
- *      task ELF), and invalidates the instruction cache,
+ *      task ELF, guest image), and invalidates the instruction cache,
  *   3. enters NOVA using the Multiboot v2 launch protocol, handing over the
  *      NOVA command line and the root task (VMM) ELF image as module #1.
  *
@@ -30,6 +33,10 @@
 
 #define XSTR(x)             #x
 #define STR(x)              XSTR(x)
+
+#define GUEST_MAGIC         0x4d56535549424f4d  // "MOBIUSVM" (tools/mkguestimg.py)
+#define GUEST_PAYLOAD_SIZE  0x10
+#define GUEST_HDR_SIZE      128
 
 #define UART0_BASE          0xff000000
 #define UART_CR             0x00
@@ -91,7 +98,23 @@ _start:         b       .Lentry                         // code0
                 ret
 4:              wfe
                 b       4b
-.Laddr_ok:
+                // The FreeRTOS guest is a separate file (freertos-guest.img) that
+                // must already be at CFG_BOOT_GUEST_PHYS. Check now, while we can
+                // still return to the bootloader; the VMM checks it in detail.
+.Laddr_ok:      ldr     x20, =CFG_BOOT_GUEST_PHYS
+                ldr     x9, [x20]
+                ldr     x11, =GUEST_MAGIC
+                adr     x10, msg_guest
+                cmp     x9, x11
+                b.ne    .Lfail
+                ldr     x21, [x20, #GUEST_PAYLOAD_SIZE]
+                add     x21, x21, #GUEST_HDR_SIZE
+                ldr     x9, =CFG_GUEST_IMG_MAX
+                adr     x10, msg_guest_size
+                cmp     x21, x9
+                b.hi    .Lfail
+                add     x21, x21, x20                   // x20..x21: guest image
+
                 msr     daifset, #0xf
 
                 // Copy NOVA (16-byte granules; the blob is padded accordingly)
@@ -127,6 +150,13 @@ _start:         b       .Lentry                         // code0
                 cmp     x0, x1
                 b.lo    3b
 
+                // Clean+invalidate the guest image to PoC (the VMM reads it uncached)
+                bic     x0, x20, x8
+5:              dc      civac, x0
+                add     x0, x0, x7
+                cmp     x0, x21
+                b.lo    5b
+
                 dsb     sy
                 ic      iallu
                 dsb     sy
@@ -141,11 +171,15 @@ _start:         b       .Lentry                         // code0
 
                 .ltorg
 
-msg_el1:        .ascii  "\r\nnova-freertos: entered at EL1, but NOVA needs EL2 or EL3.\r\n"
-                .ascii  "nova-freertos: start it with 'booti ", STR(CFG_BOOT_IMAGE_PHYS), " - ${fdtcontroladdr}'\r\n"
-                .ascii  "nova-freertos: (Xilinx U-Boot's 'go' always switches to EL1), from a U-Boot\r\n"
-                .asciz  "nova-freertos: running at EL2 (its banner shows 'EL Level: EL2').\r\n"
-msg_addr:       .ascii  "\r\nnova-freertos: wrong load address: load nova-freertos.bin at ", STR(CFG_BOOT_IMAGE_PHYS)
+msg_el1:        .ascii  "\r\nmobius: entered at EL1, but NOVA needs EL2 or EL3.\r\n"
+                .ascii  "mobius: start it with 'booti ", STR(CFG_BOOT_IMAGE_PHYS), " - ${fdtcontroladdr}'\r\n"
+                .ascii  "mobius: (Xilinx U-Boot's 'go' always switches to EL1), from a U-Boot\r\n"
+                .asciz  "mobius: running at EL2 (its banner shows 'EL Level: EL2').\r\n"
+msg_guest:      .ascii  "\r\nmobius: no FreeRTOS guest image at ", STR(CFG_BOOT_GUEST_PHYS), ". Load it first:\r\n"
+                .ascii  "mobius:   fatload mmc 0 ", STR(CFG_BOOT_GUEST_PHYS), " freertos-guest.img\r\n"
+                .byte   0
+msg_guest_size: .asciz  "\r\nmobius: the guest image is larger than the guest RAM in this configuration.\r\n"
+msg_addr:       .ascii  "\r\nmobius: wrong load address: load mobius.bin at ", STR(CFG_BOOT_IMAGE_PHYS)
                 .asciz  ".\r\n"
                 .balign 4
 

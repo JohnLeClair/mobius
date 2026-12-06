@@ -458,6 +458,9 @@ used only by guests (`backend = "uart1"`) is programmed by the VMM for 115200
 
 ## Ideas / TODO
 
+The multi-VM design and the reasoning behind it are in
+[docs/multi-vm-plan.md](docs/multi-vm-plan.md).
+
 - [ ] **Allow two VMs to share a physical core.** NOVA can time-share vCPUs on
       one core by priority and budget (`vm.priority`, `vm.budget_ms`). This
       needs: dropping the one-VM-per-core check in `tools/novacfg.py`; testing
@@ -483,6 +486,7 @@ vmm/                          NOVA root task: setup, exit handling, vUART/vGICD
 guest/                        FreeRTOS config, port layer, startup, platform
 guest/app/, guest/app2/       example applications (one per VM, chosen by vm.app)
 common/                       tiny libc (string + printf) used by VMM and guest
+docs/multi-vm-plan.md         design plan for running several VMs (one per core)
 NOVA/                         NOVA microhypervisor sources (upstream submodule, unmodified)
 ```
 

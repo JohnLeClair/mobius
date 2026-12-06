@@ -22,7 +22,7 @@ load_addr = 0x7c00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA 
 cmdline   = ""                   # NOVA options: nosmmu, nouart, ... (space separated)
 
 [boot]
-image_addr = 0x1000_0000         # where U-Boot / QEMU places build/nova-freertos.bin (2 MiB aligned)
+image_addr = 0x1000_0000         # where U-Boot / QEMU places build/mobius.bin (2 MiB aligned)
 guest_addr = 0x1100_0000         # where U-Boot / QEMU places build/freertos-guest.img (the VM)
 
 [vmm]

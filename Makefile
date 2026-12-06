@@ -1,7 +1,7 @@
 #
 # NOVA microhypervisor + FreeRTOS guest for the Xilinx ZCU102
 #
-#   make                 build build/nova-freertos.{elf,bin} and build/freertos-guest.img
+#   make                 build build/mobius.{elf,bin} and build/freertos-guest.img
 #   make qemu            boot it in QEMU (xlnx-zcu102 machine, EL2 enabled)
 #   make CONFIG=my.toml  use another partition configuration
 #   make bootbin         SD-card BOOT.BIN (U-Boot at EL2) + image in build/sd/
@@ -53,9 +53,9 @@ COMMON_CFLAGS := -march=armv8-a -mtune=cortex-a53 -O2 -g -std=gnu11 -ffreestandi
                  -fno-stack-protector -fno-asynchronous-unwind-tables -mgeneral-regs-only \
                  -Wall -Wextra -Wno-unused-parameter -Icommon -I$(GEN)
 
-all: $(BUILD)/nova-freertos.bin $(BUILD)/freertos-guest.img
+all: $(BUILD)/mobius.bin $(BUILD)/freertos-guest.img
 	@echo
-	@echo "Boot image : $(BUILD)/nova-freertos.bin (load at $(BOOT_IMAGE_PHYS), enter at EL2/EL3)"
+	@echo "Boot image : $(BUILD)/mobius.bin (load at $(BOOT_IMAGE_PHYS), enter at EL2/EL3)"
 	@echo "Guest image: $(BUILD)/freertos-guest.img (load at $(BOOT_GUEST_PHYS))"
 	@echo "Run in QEMU: make qemu"
 
@@ -146,10 +146,10 @@ $(BUILD)/root.elf: $(VMM_OBJ) vmm/vmm.ld
 $(BUILD)/shim.o: boot/shim.S $(GEN)/boot_config.h $(BUILD)/root.elf $(NOVA_BIN)
 	$(CC) -I$(GEN) -DNOVA_ENTRY=$(NOVA_ENTRY) -DROOT_ELF='"$(BUILD)/root.elf"' -DNOVA_BIN='"$(NOVA_BIN)"' -c $< -o $@
 
-$(BUILD)/nova-freertos.elf: $(BUILD)/shim.o boot/shim.ld
+$(BUILD)/mobius.elf: $(BUILD)/shim.o boot/shim.ld
 	$(CC) -nostdlib -static -Wl,--build-id=none -Wl,--defsym=BOOT_IMAGE_PHYS=$(BOOT_IMAGE_PHYS) -Wl,-T,boot/shim.ld $< -o $@
 
-$(BUILD)/nova-freertos.bin: $(BUILD)/nova-freertos.elf
+$(BUILD)/mobius.bin: $(BUILD)/mobius.elf
 	$(OBJCOPY) -O binary $< $@
 
 # ---------------------------------------------------------------------------
@@ -161,9 +161,9 @@ BOOTGEN   ?= $(VITIS)/bin/bootgen
 BASE_BOOT ?= $(VITIS)/base_platforms/xilinx_zcu102_base_202420_1/sw/xilinx_zcu102_base_202420_1/boot
 
 .PHONY: bootbin
-bootbin: $(BUILD)/sd/BOOT.BIN $(BUILD)/sd/nova-freertos.bin $(BUILD)/sd/freertos-guest.img
+bootbin: $(BUILD)/sd/BOOT.BIN $(BUILD)/sd/mobius.bin $(BUILD)/sd/freertos-guest.img
 	@echo
-	@echo "Copy BOOT.BIN, nova-freertos.bin and freertos-guest.img from $(BUILD)/sd/ to the SD card's FAT partition."
+	@echo "Copy BOOT.BIN, mobius.bin and freertos-guest.img from $(BUILD)/sd/ to the SD card's FAT partition."
 
 $(BUILD)/sd/boot.bif: Makefile
 	@mkdir -p $(@D)
@@ -178,7 +178,7 @@ $(BUILD)/sd/boot.bif: Makefile
 $(BUILD)/sd/BOOT.BIN: $(BUILD)/sd/boot.bif
 	$(BOOTGEN) -arch zynqmp -image $< -o $@ -w on
 
-$(BUILD)/sd/nova-freertos.bin: $(BUILD)/nova-freertos.bin
+$(BUILD)/sd/mobius.bin: $(BUILD)/mobius.bin
 	@mkdir -p $(@D)
 	cp $< $@
 
@@ -194,11 +194,11 @@ QEMU_GUEST ?= $(BUILD)/freertos-guest.img
 
 QEMU_ARGS := -M xlnx-zcu102,virtualization=on -m 4G -nographic -no-reboot \
              -chardev stdio,id=con,mux=on,signal=off -serial chardev:con -serial chardev:con -mon chardev=con \
-             -device loader,file=$(BUILD)/nova-freertos.elf,cpu-num=0 \
+             -device loader,file=$(BUILD)/mobius.elf,cpu-num=0 \
              -device loader,file=$(QEMU_GUEST),addr=$(BOOT_GUEST_PHYS),force-raw=on
 
 .PHONY: qemu
-qemu: $(BUILD)/nova-freertos.bin $(BUILD)/freertos-guest.img
+qemu: $(BUILD)/mobius.bin $(BUILD)/freertos-guest.img
 ifeq ($(QEMU_SECS),0)
 	$(QEMU) $(QEMU_ARGS)
 else

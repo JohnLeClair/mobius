@@ -32,7 +32,7 @@ In an existing clone without NOVA, run `git submodule update --init`. NOVA is
 built **unmodified** from that submodule with the compiler it requires (see
 [Toolchains](#toolchains)).
 
-The ready-to-boot images `build/sd/nova-freertos.bin` and
+The ready-to-boot images `build/sd/mobius.bin` and
 `build/sd/freertos-guest.img` are committed for anyone who wants to try the
 board without building. Refresh them with `make bootbin` before committing a
 new version. `BOOT.BIN` is **not**
@@ -141,7 +141,7 @@ make qemu
 
 | File | Contents | Loaded at |
 |---|---|---|
-| `build/nova-freertos.bin` (and `.elf`) | boot shim, NOVA, and the root task (VMM) | `boot.image_addr` (0x10000000) |
+| `build/mobius.bin` (and `.elf`) | boot shim, NOVA, and the root task (VMM) | `boot.image_addr` (0x10000000) |
 | `build/freertos-guest.img` | the FreeRTOS guest: a 128-byte header plus its flat binary | `boot.guest_addr` (0x11000000) |
 
 The guest is a separate file, so it can be rebuilt and replaced without
@@ -185,7 +185,7 @@ NOVA Microhypervisor #ec4a879-0x0 (aarch64): ... [gcc 15.2.1]
 | `platform.cpus`, `[[platform.ram]]` | cores present; DRAM banks that partitions may use (one `[[platform.ram]]` table per bank) |
 | `nova.load_addr` | where the shim relocates NOVA (16 MiB aligned; NOVA claims 64 MiB) |
 | `nova.cmdline` | NOVA options, e.g. `nosmmu`, `nouart` |
-| `boot.image_addr` | load address of `nova-freertos.bin` (2 MiB aligned) |
+| `boot.image_addr` | load address of `mobius.bin` (2 MiB aligned) |
 | `boot.guest_addr` | load address of `freertos-guest.img` (4 KiB aligned; header + `vm.memory.size` reserved) |
 | `vmm.console` | VMM log UART: `uart0`, `uart1` or `none` |
 | `vm.name` | partition name (used as the console prefix) |
@@ -289,7 +289,7 @@ The image is started from U-Boot with **`booti`**, and **U-Boot must run at
 EL2**: its banner must say `EL Level: EL2`. Don't use `go`: Xilinx's ZynqMP
 U-Boot switches to EL1 before jumping to a `go` image. `booti` (the arm64
 Linux boot command) keeps EL2 and enters with the MMU and D-cache off. That's
-why `nova-freertos.bin` starts with an arm64 Image header. If the image is
+why `mobius.bin` starts with an arm64 Image header. If the image is
 entered at EL1 anyway, the shim prints an explanation on UART0 and returns to
 the U-Boot prompt.
 
@@ -302,7 +302,7 @@ make bootbin
 It writes `build/sd/BOOT.BIN` (FSBL, PMU firmware, ATF at EL3, U-Boot at
 EL2) from the ZCU102 base platform that ships with Vitis 2024.2
 (`$(VITIS)/base_platforms/xilinx_zcu102_base_202420_1`), plus copies of
-`nova-freertos.bin` and `freertos-guest.img`. No bitstream is included, because
+`mobius.bin` and `freertos-guest.img`. No bitstream is included, because
 the design doesn't use the PL. Copy all three files to the FAT partition of the SD card and set the board
 to SD boot mode (ZCU102 SW6: ON-OFF-OFF-OFF). To use your own boot components
 instead, make sure U-Boot's BIF line has `exception_level=el-2`, as
@@ -312,7 +312,7 @@ At the U-Boot prompt (stop autoboot with a key press):
 
 ```
 fatload mmc 0 0x11000000 freertos-guest.img     # the VM, at boot.guest_addr
-fatload mmc 0 0x10000000 nova-freertos.bin      # NOVA + VMM, at boot.image_addr
+fatload mmc 0 0x10000000 mobius.bin             # shim + NOVA + VMM, at boot.image_addr
 booti 0x10000000 - ${fdtcontroladdr}
 ```
 
@@ -326,7 +326,7 @@ refuses, with a message, to run from anywhere else.
 To boot it automatically, set U-Boot's boot command:
 
 ```
-setenv bootcmd 'fatload mmc 0 0x11000000 freertos-guest.img && fatload mmc 0 0x10000000 nova-freertos.bin && booti 0x10000000 - ${fdtcontroladdr}'
+setenv bootcmd 'fatload mmc 0 0x11000000 freertos-guest.img && fatload mmc 0 0x10000000 mobius.bin && booti 0x10000000 - ${fdtcontroladdr}'
 saveenv
 ```
 
@@ -379,7 +379,7 @@ NOVA/                         NOVA microhypervisor sources (upstream submodule, 
 
 ## Licensing of the components
 
-- **NOVA** (`NOVA/` submodule) is GPLv2. `nova-freertos.bin` contains a NOVA
+- **NOVA** (`NOVA/` submodule) is GPLv2. `mobius.bin` contains a NOVA
   binary built, unmodified, from that source.
 - **FreeRTOS** kernel and port files are MIT-licensed. They are not copied into
   this repository; the build takes them from the Vitis installation.

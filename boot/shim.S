@@ -1,7 +1,7 @@
 /*
  * NOVA boot shim for the ZCU102
  *
- * Produces a single flat image (build/nova-freertos.bin) that a bootloader
+ * Produces a single flat image (build/mobius.bin) that a bootloader
  * (U-Boot "booti", JTAG/XSDB, or QEMU's generic loader) can place at
  * BOOT_IMAGE_PHYS and jump to at EL2 (or EL3). The FreeRTOS guest is a
  * separate file (freertos-guest.img) loaded at CFG_BOOT_GUEST_PHYS. The shim:
@@ -171,15 +171,15 @@ _start:         b       .Lentry                         // code0
 
                 .ltorg
 
-msg_el1:        .ascii  "\r\nnova-freertos: entered at EL1, but NOVA needs EL2 or EL3.\r\n"
-                .ascii  "nova-freertos: start it with 'booti ", STR(CFG_BOOT_IMAGE_PHYS), " - ${fdtcontroladdr}'\r\n"
-                .ascii  "nova-freertos: (Xilinx U-Boot's 'go' always switches to EL1), from a U-Boot\r\n"
-                .asciz  "nova-freertos: running at EL2 (its banner shows 'EL Level: EL2').\r\n"
-msg_guest:      .ascii  "\r\nnova-freertos: no FreeRTOS guest image at ", STR(CFG_BOOT_GUEST_PHYS), ". Load it first:\r\n"
-                .ascii  "nova-freertos:   fatload mmc 0 ", STR(CFG_BOOT_GUEST_PHYS), " freertos-guest.img\r\n"
+msg_el1:        .ascii  "\r\nmobius: entered at EL1, but NOVA needs EL2 or EL3.\r\n"
+                .ascii  "mobius: start it with 'booti ", STR(CFG_BOOT_IMAGE_PHYS), " - ${fdtcontroladdr}'\r\n"
+                .ascii  "mobius: (Xilinx U-Boot's 'go' always switches to EL1), from a U-Boot\r\n"
+                .asciz  "mobius: running at EL2 (its banner shows 'EL Level: EL2').\r\n"
+msg_guest:      .ascii  "\r\nmobius: no FreeRTOS guest image at ", STR(CFG_BOOT_GUEST_PHYS), ". Load it first:\r\n"
+                .ascii  "mobius:   fatload mmc 0 ", STR(CFG_BOOT_GUEST_PHYS), " freertos-guest.img\r\n"
                 .byte   0
-msg_guest_size: .asciz  "\r\nnova-freertos: the guest image is larger than the guest RAM in this configuration.\r\n"
-msg_addr:       .ascii  "\r\nnova-freertos: wrong load address: load nova-freertos.bin at ", STR(CFG_BOOT_IMAGE_PHYS)
+msg_guest_size: .asciz  "\r\nmobius: the guest image is larger than the guest RAM in this configuration.\r\n"
+msg_addr:       .ascii  "\r\nmobius: wrong load address: load mobius.bin at ", STR(CFG_BOOT_IMAGE_PHYS)
                 .asciz  ".\r\n"
                 .balign 4
 

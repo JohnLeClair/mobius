@@ -432,8 +432,11 @@ used only by guests (`backend = "uart1"`) is programmed by the VMM for 115200
   (`booti` from U-Boot 2024.01 at EL2, Vitis 2024.2 base-platform `BOOT.BIN`).
   The earlier single-file build with NOVA on GCC 13 + patches (git tag
   `initial-test-blob`) ran on the same board.
-- **Two VMs** (`config/zcu102-two-vms.toml`) are tested in QEMU only so far,
-  not yet on the board.
+- **Two VMs** (`config/zcu102-two-vms.toml`) run on the same ZCU102:
+  `freertos0` (guest/app, 100 Hz) on core 1 and `freertos1` (guest/app2,
+  1000 Hz) on core 2, sharing UART0, started with the two-VM `fatload`/`booti`
+  steps above. They ran for 19 minutes with ticks matching the hardware
+  counter and a constant free heap.
 - Tested on QEMU's `xlnx-zcu102` model, entered at EL3 and at EL2 (GIC-400 with
   virtualization extensions, 4 cores):
   - the default config;

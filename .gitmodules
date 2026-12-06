@@ -1,0 +1,5 @@
+[submodule "NOVA"]
+	path = NOVA
+	url = https://github.com/udosteinberg/NOVA.git
+	ignore = dirty
+	branch = release

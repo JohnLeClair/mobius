@@ -1,0 +1,48 @@
+# -----------------------------------------------------------------------------
+# NOVA + FreeRTOS partition configuration -- Xilinx ZCU102 (Zynq UltraScale+)
+#
+# Consumed by tools/novacfg.py, which validates it and generates the headers,
+# linker scripts and make variables used by the NOVA root task (VMM), the
+# FreeRTOS guest and the boot image.
+#
+# Addresses are host-physical unless stated otherwise.
+# Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "xilinx_zynq_zcu102"     # NOVA BOARD= value
+cpus  = 4                        # Cortex-A53 cores present
+
+[[platform.ram]]                 # DDR banks that partitions may use (repeat for more banks)
+base = 0x0000_0000
+size = "2G"
+
+[nova]
+load_addr = 0x7c00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""                   # NOVA options: nosmmu, nouart, ... (space separated)
+
+[boot]
+image_addr = 0x1000_0000         # where U-Boot / QEMU places build/nova-freertos.bin (2 MiB aligned)
+
+[vmm]
+console = "uart0"                # VMM (root task) log output: uart0 | uart1 | none
+
+[vm]
+name      = "freertos0"
+cpu       = 1                    # physical core the guest vCPU is pinned to
+priority  = 64                   # NOVA scheduling priority (1..126; root task uses 127)
+budget_ms = 10                   # NOVA scheduling budget (time slice)
+
+[vm.memory]
+phys_base  = 0x4000_0000         # host-physical base of the guest RAM
+size       = "16M"               # amount of RAM handed to the guest
+guest_base = 0x4000_0000         # guest-physical address of that RAM (default: phys_base)
+
+[vm.console]                     # virtual console: guest sees a Cadence-compatible UART
+guest_addr = 0xff00_0000         # guest-physical address of the virtual UART
+backend    = "uart0"             # physical UART the VMM forwards guest output to: uart0 | uart1
+prefix     = true                # prefix each guest line with "[<name>] "
+
+[vm.freertos]
+tick_hz   = 100                  # FreeRTOS tick rate (driven by the virtual EL1 timer)
+heap_size = "256K"               # configTOTAL_HEAP_SIZE

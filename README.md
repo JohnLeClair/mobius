@@ -1,0 +1,283 @@
+# Mobius — FreeRTOS on the NOVA microhypervisor (Xilinx ZCU102)
+
+Mobius runs a FreeRTOS partition running as a virtual machine on the NOVA microhypervisor
+(`NOVA/`, built with `BOARD=xilinx_zynq_zcu102`). The physical core, guest RAM,
+console and scheduling parameters come from one TOML file. The guest's console
+output goes through a virtual UART: every guest write traps into NOVA, which
+passes it to the VMM, which writes it to the physical UART named in the TOML file.
+
+```
+ ┌──────────────── core 0 ───────────────┐   ┌──────────── core N (vm.cpu) ─────────────┐
+ │ root task / VMM  (EL0, NOVA root PD)   │   │ FreeRTOS guest (EL1, guest PD, 1 vCPU)    │
+ │  builds the guest PD from the TOML,    │   │  tasks · queue · sw timer · idle=WFI      │
+ │  then sleeps                           │   │  vUART @ 0xff000000   vGICD   GICV        │
+ │                                        │   └──────┬───────────────┬───────────────┬────┘
+ │ exit-handler EC (runs on core N) ◄─────┼── portal IPC: MMIO abort, WFI, vTimer, …  │
+ │  vUART model ──► physical UART0/UART1  │          │               │               │
+ └────────────────────────────────────────┘          ▼               ▼               ▼
+ ┌────────────────────────── NOVA microhypervisor (EL2) ────────────────────────────────┐
+ └──────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+## Getting the source
+
+NOVA is a git submodule (upstream `github.com/udosteinberg/NOVA`, pinned to
+tag `release-26.43.0`), so clone recursively:
+
+```bash
+git clone --recursive <this repository's URL> mobius
+```
+
+In an existing clone without NOVA, run `git submodule update --init`. `make`
+applies `patches/` to the submodule on its first build. The submodule is set
+to `ignore = dirty`, so those patched files don't show up in `git status`.
+
+The ready-to-boot image `build/sd/nova-freertos.bin` is committed for anyone
+who wants to try the board without building. Refresh it with `make bootbin`
+before committing a new version. `BOOT.BIN` is **not**
+committed. Build it locally with `make bootbin` (see "Booting on a ZCU102
+board"), or use any `BOOT.BIN` whose U-Boot runs at EL2.
+
+## Requirements
+
+| What | Where it comes from |
+|---|---|
+| aarch64 cross compiler | Vitis 2024.2: `/tools/Xilinx/Vitis/2024.2/gnu/aarch64/lin/aarch64-none/` (GCC 13.3) |
+| FreeRTOS kernel V10.6.1 + ARM_CA53 port | Vitis 2024.2: `data/embeddedsw/ThirdParty/bsp/freertos10_xilinx_v1_16` |
+| Python 3 | used by `tools/novacfg.py` (no extra packages, see below) |
+| QEMU ≥ 6.2 (optional) | `qemu-system-aarch64 -M xlnx-zcu102,virtualization=on` |
+
+Change the paths with `make VITIS=… CROSS=… FREERTOS=…` if your install is elsewhere.
+
+## Build and run
+
+```bash
+make
+```
+
+```bash
+make qemu
+```
+
+`make` produces `build/nova-freertos.bin` (and `.elf`), a single image that
+contains the boot shim, NOVA, and the root task with the FreeRTOS guest inside
+it. `make qemu` boots it on QEMU's ZCU102 model with EL2 enabled; UART0 and
+UART1 both print to the terminal (quit with `Ctrl-A x`). Use
+`make qemu QEMU_SECS=10` for a run with a time limit.
+
+To build from a different configuration:
+
+```bash
+make CONFIG=config/my-partition.toml BUILD=build-my
+```
+
+Expected output (default config):
+
+```
+NOVA Microhypervisor #ec4a879-0x0 (aarch64): ... [gcc 13.3.0]
+...
+[vmm] VM 'freertos0': core 1, prio 64, budget 10 ms, RAM 16 MiB @ phys 0x40000000 -> guest 0x40000000
+[vmm] VM 'freertos0': virtual console @ guest 0xff000000 -> uart0 (0xff000000)
+[vmm] vCPU of 'freertos0' started on core 1 at 0x40000000
+[freertos0] FreeRTOS V10.6.1 guest 'freertos0' on the NOVA microhypervisor
+[freertos0]   physical core   : 1 (MPIDR_EL1=0x80000001, ...)
+[freertos0] heartbeat 1: ticks=100  counter-ms=999  free-heap=223696
+[freertos0] consumer: received message #4 from producer via queue
+```
+
+## Configuration (`config/zcu102-freertos.toml`)
+
+| Key | Meaning |
+|---|---|
+| `platform.board` | NOVA `BOARD=` (only `xilinx_zynq_zcu102`) |
+| `platform.cpus`, `[[platform.ram]]` | cores present; DRAM banks that partitions may use (one `[[platform.ram]]` table per bank) |
+| `nova.load_addr` | where the shim relocates NOVA (16 MiB aligned; NOVA claims 64 MiB) |
+| `nova.cmdline` | NOVA options, e.g. `nosmmu`, `nouart` |
+| `boot.image_addr` | load address of `nova-freertos.bin` (2 MiB aligned) |
+| `vmm.console` | VMM log UART: `uart0`, `uart1` or `none` |
+| `vm.name` | partition name (used as the console prefix) |
+| `vm.cpu` | **physical core** the vCPU is pinned to |
+| `vm.priority`, `vm.budget_ms` | NOVA scheduling context (priority 1–126, time slice) |
+| `vm.memory.phys_base` / `size` / `guest_base` | **guest RAM**: host-physical backing, size, guest-physical address (2 MiB aligned) |
+| `vm.console.backend` | **console**: physical UART the guest's output goes to (`uart0`/`uart1`) |
+| `vm.console.guest_addr` | where the guest sees its virtual UART |
+| `vm.console.prefix` | prefix guest lines with `[name] ` |
+| `vm.freertos.tick_hz`, `heap_size` | FreeRTOS tick rate and heap |
+
+`tools/novacfg.py` checks the configuration before anything is built: core in
+range, alignment, NOVA/boot image/guest RAM not overlapping and inside RAM,
+guest RAM not colliding with the virtual devices. It then generates
+`build/gen/{config.mk,vmm_config.h,guest_config.h,boot_config.h}`. The VMM,
+the guest's linker script and page tables, and the boot shim all read these
+files, so changing the TOML file and running `make` rebuilds everything
+that depends on it.
+
+Addresses are TOML integers (`0x4000_0000`; underscores are allowed). Sizes
+are integers in bytes or strings with a K/M/G suffix (`"16M"`). Values are
+type-checked, so `cpu = true` or `phys_base = "0x40000000"` is an error, and so
+is any key not in the table above. A misspelled key fails the build instead of
+silently falling back to its default.
+
+`novacfg.py` reads TOML with Python's `tomllib` (3.11+), then `tomli` if it's
+installed, and otherwise with `tools/minitoml.py`. That's a small, strict
+reader bundled with the project, so Python 3.10 needs no extra packages. It
+supports what configuration files use (tables, arrays of tables, inline
+tables, strings, integers, floats, booleans, arrays) and rejects dates and
+multi-line strings with an error.
+
+## How it works
+
+**Boot** (`boot/shim.S`). The image is entered at EL2 (U-Boot) or EL3 (QEMU).
+The shim copies NOVA to `nova.load_addr`, cleans the caches to the point of
+coherency, and enters NOVA through the **Multiboot v2** protocol, passing the
+command line and the root-task ELF as the first module. Two reasons for the shim:
+NOVA's default link address for this board runs past the end of the 2 GiB low
+DDR, and NOVA's "legacy" launch (x0 = FDT, x1 = root ELF) never records where
+the root image ends, so it can't load a root task.
+
+**VMM / root task** (`vmm/`). Using only NOVA hypercalls, the VMM:
+1. takes the NOVA host space capability and maps the UART(s) it needs;
+2. creates the guest protection domain with its object, host and guest spaces;
+3. maps guest RAM (write-back) and the GIC-400 **GICV** (as the guest's GICC);
+4. copies the embedded FreeRTOS image into guest RAM through a temporary
+   non-cacheable window, then removes that window;
+5. creates an exit-handler EC on `vm.cpu` with one portal per vCPU event,
+   delegated into the guest's object space at the event base;
+6. creates the vCPU (`vm.cpu`) and its scheduling context (`priority`,
+   `budget_ms`). Creating the scheduling context triggers the STARTUP event,
+   whose reply sets PC, SPSR, HCR (AArch64 EL1) and attaches the guest space.
+
+The exit handler deals with:
+- **Data aborts** on the unmapped virtual-UART and vGICD pages. It decodes the
+  access from the ESR/HPFAR, runs the device model, and steps past the
+  instruction. This is how console output gets out of the guest.
+- **WFI**: the handler sleeps on a NOVA semaphore until the guest's
+  virtual-timer deadline, so an idle guest uses no CPU.
+- **Virtual timer** events: the handler injects PPI 27 through a GIC list
+  register with the HW bit set. The guest's EOI then deactivates the physical
+  interrupt.
+- SMC, HVC and trapped system registers get minimal safe responses. Anything
+  else stops the VM with a diagnostic.
+
+**Guest** (`guest/`). FreeRTOS kernel sources, plus `portASM.S`,
+`port_asm_vectors.S` and `portmacro.h` taken **unmodified from Vitis**.
+`guest/port/` provides stand-ins for the three Xilinx BSP headers those files
+include. `port_nova.c` replaces Xilinx's `port.c`, dropping the XScuGic / Xil
+BSP dependencies in favour of direct GICv2 accesses, and uses the EL1 virtual
+timer as the tick. `crt0.S` and `platform.c` set up EL1, an identity MMU (RAM
+write-back, devices nGnRnE), the virtual-UART driver and the tick. The demo app
+runs a heartbeat task, a producer/consumer pair over a queue, and a software
+timer.
+
+## NOVA patches (`patches/`, applied automatically by `make`)
+
+NOVA asks for GCC ≥ 14.4 and binutils ≥ 2.45; Vitis 2024.2 ships GCC 13.3 and
+binutils 2.42. Two small patches let NOVA build and run with the Vitis toolchain:
+
+1. `0001-nova-binutils-2.42-sysreg-compat.patch` spells six newer ID registers
+   by their generic encodings (`S3_0_C0_Cm_n`). The generated code is the same.
+2. `0002-nova-gcc13-avoid-assume-miscompile.patch`: in release builds NOVA's
+   `assert(X)` becomes `[[assume(X)]]`, and **GCC 13 miscompiles it**. In
+   `Ptab::walk` the page-table-entry type checks disappear, so every walk
+   allocates new tables. NOVA's master page table then silently diverges from
+   the one the MMU uses, and NOVA faults on its own UART during boot. On
+   GCC < 14 the patch uses the older `__builtin_unreachable()` form instead.
+   With GCC ≥ 14 nothing changes.
+
+If you install a GCC ≥ 14 aarch64 toolchain later, point `CROSS=` at it; both
+patches can stay in place.
+
+## Booting on a ZCU102 board
+
+The image is started from U-Boot with **`booti`**, and **U-Boot must run at
+EL2**: its banner must say `EL Level: EL2`. Don't use `go`: Xilinx's ZynqMP
+U-Boot switches to EL1 before jumping to a `go` image. `booti` (the arm64
+Linux boot command) keeps EL2 and enters with the MMU and D-cache off. That's
+why `nova-freertos.bin` starts with an arm64 Image header. If the image is
+entered at EL1 anyway, the shim prints an explanation on UART0 and returns to
+the U-Boot prompt.
+
+`make bootbin` builds a suitable SD-card boot image:
+
+```bash
+make bootbin
+```
+
+It writes `build/sd/BOOT.BIN` (FSBL, PMU firmware, ATF at EL3, U-Boot at
+EL2) from the ZCU102 base platform that ships with Vitis 2024.2
+(`$(VITIS)/base_platforms/xilinx_zcu102_base_202420_1`), plus a copy of
+`nova-freertos.bin`. No bitstream is included, because the design doesn't use
+the PL. Copy both files to the FAT partition of the SD card and set the board
+to SD boot mode (ZCU102 SW6: ON-OFF-OFF-OFF). To use your own boot components
+instead, make sure U-Boot's BIF line has `exception_level=el-2`, as
+`build/sd/boot.bif` does.
+
+At the U-Boot prompt (stop autoboot with a key press):
+
+```
+fatload mmc 0 0x10000000 nova-freertos.bin      # or: tftpboot 0x10000000 nova-freertos.bin
+booti 0x10000000 - ${fdtcontroladdr}
+```
+
+`booti` needs a device tree argument. The shim ignores it, so U-Boot's own
+(`${fdtcontroladdr}`) will do. The image must be loaded at `boot.image_addr`
+(2 MiB aligned, so `booti` runs it in place). It is linked there, and the shim
+refuses, with a message, to run from anywhere else.
+
+To boot it automatically, set U-Boot's boot command:
+
+```
+setenv bootcmd 'fatload mmc 0 0x10000000 nova-freertos.bin && booti 0x10000000 - ${fdtcontroladdr}'
+saveenv
+```
+
+The shim disables interrupts, does all the cache maintenance NOVA needs, and
+also accepts entry with the MMU and caches on (EL3 or JTAG entry). NOVA's 64 MiB at
+`nova.load_addr` (0x7c000000) overlaps where U-Boot relocated itself (the
+top of low DDR), so there is no return to U-Boot once NOVA starts. Secondary cores come up via
+ATF's PSCI. UART0 is assumed to be set up by firmware (115200 8N1). A UART
+used only by the guest (`backend: uart1`) is programmed by the VMM for 115200
+8N1 from the 100 MHz reference clock.
+
+## Status and limitations
+
+- Runs on a physical ZCU102 (Rev 1.0, zu9eg) with the default configuration,
+  started by `booti` from U-Boot 2024.01 at EL2 (Vitis 2024.2 base-platform `BOOT.BIN`).
+- Tested on QEMU's `xlnx-zcu102` model, entered at EL3 and at EL2 (GIC-400 with virtualization
+  extensions, 4 cores): default config, and an alternate one with core 3,
+  32 MiB at phys `0x60000000` → guest `0x20000000`, the UART1 backend and a
+  1000 Hz tick.
+- One VM with one vCPU. The vGICD models the register file and only the
+  virtual-timer PPI is injected; no devices are passed through to the guest.
+- The virtual console is output only (the guest sees an always-empty RX FIFO).
+- The guest image is embedded in the root task, so changing the guest means
+  running `make` again (it's all one build).
+
+## Layout
+
+```
+config/zcu102-freertos.toml   partition configuration
+tools/novacfg.py              TOML validation + header/make generation
+tools/minitoml.py             bundled TOML reader (used when tomllib/tomli are absent)
+tools/nova_entry.py           relocated NOVA entry point helper
+boot/                         boot shim (Multiboot v2 handoff, NOVA relocation)
+vmm/                          NOVA root task: setup, exit handling, vUART/vGICD
+guest/                        FreeRTOS config, port layer, startup, platform, app
+common/                       tiny libc (string + printf) used by VMM and guest
+patches/                      NOVA toolchain-compatibility patches
+NOVA/                         NOVA microhypervisor sources (patched in place)
+```
+
+## Licensing of the components
+
+- **NOVA** (`NOVA/` submodule) is GPLv2. `nova-freertos.bin` contains a NOVA
+  binary built from that source plus `patches/`.
+- **FreeRTOS** kernel and port files are MIT-licensed. They are not copied into
+  this repository; the build takes them from the Vitis installation.
+- **`BOOT.BIN`** (built locally by `make bootbin`, not committed) contains
+  AMD/Xilinx boot firmware from the Vitis 2024.2 ZCU102 base platform: FSBL and
+  PMU firmware, Arm Trusted Firmware and U-Boot 2024.01 (GPLv2). Keep that in
+  mind if you distribute it; the matching U-Boot source is AMD's `u-boot-xlnx`
+  repository, 2024.2 release (`xilinx-v2024.2`).
+- The rest of this repository (VMM, boot shim, guest platform code, tools) has
+  no license file yet. Add one before publishing it.

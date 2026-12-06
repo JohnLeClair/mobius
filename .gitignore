@@ -1,0 +1,12 @@
+# Build output is not tracked, except the ready-to-boot image in build/sd/
+# (BOOT.BIN is built locally with "make bootbin" and not committed)
+build/*
+!build/sd/
+build/sd/boot.bif
+build/sd/BOOT.BIN
+
+# Other build directories (make BUILD=...)
+build-*/
+
+__pycache__/
+*.pyc

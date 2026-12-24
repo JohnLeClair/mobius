@@ -177,6 +177,8 @@ def expand_path(text, where):
             raise ConfigError(f"{where} = \"{text}\": environment variable ${name} is not set")
         return val
     path = os.path.expanduser(re.sub(r"\$(?:\{(\w+)\}|(\w+))", var, text))
+    if not path:
+        return path                     # no path given: stays empty (e.g. no prebuilt vm.image)
     return path if os.path.isabs(path) else os.path.join(CONFIG_DIR, path)
 
 

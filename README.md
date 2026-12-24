@@ -14,9 +14,52 @@ using prebuilt Möbius binaries. It contains no Möbius hypervisor source code.
 release archives (the prebuilt binaries for each board) will be published
 with the first release; the Docker image will follow.
 
+## Quick start: two VMs in QEMU, no board needed
+
+```bash
+sudo apt install qemu-system-arm device-tree-compiler u-boot-tools
+git clone https://github.com/JohnLeClair/Mobius.git && cd Mobius
+./mobius-build --config examples/zcu102-two-vms.toml --release mobius-zcu102-<version>.tar.gz
+./mobius-run-qemu examples/zcu102-two-vms.itb
+```
+
+(The release archive comes with a Möbius release; see "Status" above.)
+
+QEMU runs the ZCU102 image in its own model of the board. You get the Möbius
+console menu: type `0` and Enter for freertos0, a shell with demo tasks
+(try `help`, `tasks`, `cpu`), or `1` for freertos1, a sensor sampler and
+reporter. `Ctrl-]` then a VM's number switches VM, `Ctrl-] ?` shows the
+console's keys, and `Ctrl-A x` quits QEMU.
+
+The two guests are the example images in `examples/images/`
+([their licence](examples/images/LICENSE.txt)). They are built for the
+Möbius virtual platform, so the same two images run on every board:
+`examples/` has the same system for the ZCU102, the Raspberry Pi 4B and
+the Raspberry Pi 5.
+
+## Your own project
+
+Put your configuration and your guest images in a folder of your own:
+
+```
+my-project/
+  my-system.toml      board, VMs, and image = "freertos0.img" (paths are from this folder)
+  freertos0.img
+  linux/Image  linux/initramfs.cpio.gz
+```
+
+```bash
+/path/to/Mobius/mobius-build --config my-project/my-system.toml --release mobius-<board>-<version>.tar.gz
+/path/to/Mobius/mobius-run-qemu my-project/my-system.itb          # the ZCU102, in QEMU
+```
+
+`mobius-build` writes `my-project/my-system.itb`. For a board, add the
+board's device tree (`--fdt <board.dtb>`, from your U-Boot build), copy the
+image to the boot medium, and `bootm` it at `boot.fit_addr`.
+
 ## How it works
 
-You need:
+`mobius-build` needs:
 - a **release archive** for your board, `mobius-<board>-<version>.tar.gz`:
   the prebuilt Möbius binaries, NOVA and a manifest (`manifest.toml`) that
   says what they are and holds the SHA-256 of every file;
@@ -25,10 +68,12 @@ You need:
 - **your OS images**, built with your own tools: a Möbius guest image
   ([docs/guest-image-format.md](docs/guest-image-format.md)) for FreeRTOS or
   bare metal, or an arm64 Linux kernel `Image` and an initramfs;
-- the **board's device tree** (`.dtb`) from your U-Boot build: U-Boot's
-  `bootm` wants one in the image (Möbius doesn't use it);
+- for a board, the **board's device tree** (`.dtb`) from your U-Boot build:
+  U-Boot's `bootm` wants one in the image (Möbius doesn't use it). Images
+  for QEMU don't need it;
 - Python 3, `dtc` and `mkimage` (Ubuntu: `sudo apt install
-  device-tree-compiler u-boot-tools`).
+  device-tree-compiler u-boot-tools`); for `mobius-run-qemu`, QEMU (`sudo
+  apt install qemu-system-arm`: standard QEMU, no vendor tools).
 
 Then:
 
@@ -71,14 +116,15 @@ What comes next (using all of the RAM, device pass-through) is in
 
 ## What is in this repository
 
-- `mobius-build`: the tool. `tools/`: what it uses.
+- `mobius-build`: the tool. `mobius-run-qemu`: runs an image in QEMU.
+  `tools/`: what they use.
 - `board/`, `soc/`: the boards and SoCs Möbius supports (their UARTs, RAM,
   GIC, guest ID registers).
 - `include/mobius/`: the guest-side contract (the virtual platform's
   devices, the VM info block) and the boot parameter block.
 - `docs/`: the formats: guest images, the configuration DTB, the boot
   parameter block.
-- `examples/`: configurations to start from.
+- `examples/`: configurations to start from, and two example guest images.
 - `NOVA/`: the NOVA microhypervisor, as a submodule. It is our fork
   ([JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA), branch
   `mobius-rpi5`) of NOVA with board files added (for example the BCM2712).

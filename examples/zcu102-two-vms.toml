@@ -1,15 +1,18 @@
-# Example configuration for mobius-build (README.md). Set IMAGES to the folder
-# with your OS images first:  export IMAGES=/path/to/your/images
-#
 # -----------------------------------------------------------------------------
-# NOVA + two FreeRTOS VMs, one per core -- Xilinx ZCU102 (Zynq UltraScale+)
+# Example: two FreeRTOS VMs, one per core -- Xilinx ZCU102 (Zynq UltraScale+ MPSoC)
 #
-# Consumed by tools/novacfg.py, which validates it and generates the headers,
-# linker scripts and make variables used by the NOVA root task (VMM), the
-# FreeRTOS guest and the boot image.
+# The example images in images/ (images/LICENSE.txt): freertos0 is a shell with
+# a few demo tasks, freertos1 a sensor sampler and reporter. They are built for
+# the Mobius virtual platform, not for a board: the same two images run on every
+# board Mobius supports. Runs on the board, and in QEMU's ZCU102 model with mobius-run-qemu
+# (README.md, "Quick start"): the same image for both.
+#
+# Build:  ./mobius-build --config examples/zcu102-two-vms.toml \
+#             --release mobius-zcu102-<version>.tar.gz --out demo.itb [--fdt <board.dtb>]
 #
 # Addresses are host-physical unless stated otherwise.
 # Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
+#
 # -----------------------------------------------------------------------------
 
 [platform]
@@ -42,7 +45,7 @@ name       = "freertos0"         # also the image file name: build/freertos0.img
 cpu        = 1                   # physical core the guest vCPU is pinned to (one VM per core)
 priority   = 64                  # NOVA scheduling priority (1..126; root task uses 127)
 budget_ms  = 10                  # NOVA scheduling budget (time slice)
-image      = "$IMAGES/freertos0.img"   # a Mobius guest image (docs/guest-image-format.md)
+image      = "images/freertos0.img"   # the shell and demo tasks
 image_addr = 0x1100_0000         # where U-Boot / QEMU places build/freertos0.img (4 KiB aligned)
 
 [vm.memory]
@@ -62,7 +65,7 @@ name       = "freertos1"
 cpu        = 2                   # a different core from freertos0
 priority   = 64
 budget_ms  = 10
-image      = "$IMAGES/freertos1.img"
+image      = "images/freertos1.img"   # the sensor sampler and reporter
 image_addr = 0x1200_0000         # build/freertos1.img goes here
 
 [vm.memory]

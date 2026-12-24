@@ -1,5 +1,6 @@
-# Example configuration for mobius-build (README.md). Set IMAGES to the folder
-# with your OS images first:  export IMAGES=/path/to/your/images
+# Example configuration for mobius-build (README.md): freertos0 is the example
+# image in images/; the two Linux VMs need your own kernel and initramfs. Set
+# IMAGES to their folder first:  export IMAGES=/path/to/your/linux/images
 #
 # -----------------------------------------------------------------------------
 # NOVA + a FreeRTOS VM and two Linux VMs that talk over virtual sockets, one
@@ -52,7 +53,7 @@ name       = "freertos0"
 cpu        = 1
 priority   = 64
 budget_ms  = 10
-image      = "$IMAGES/freertos0.img"   # a Mobius guest image (docs/guest-image-format.md)
+image      = "images/freertos0.img"   # the example shell and demo tasks
 image_addr = 0x0900_0000
 image_size = "2M"
 

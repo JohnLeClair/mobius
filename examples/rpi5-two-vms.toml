@@ -1,0 +1,80 @@
+# -----------------------------------------------------------------------------
+# Example: two FreeRTOS VMs, one per core -- Raspberry Pi 5 Model B (any RAM size)
+#
+# The example images in images/ (images/LICENSE.txt): freertos0 is a shell with
+# a few demo tasks, freertos1 a sensor sampler and reporter. They are built for
+# the Mobius virtual platform, not for a board: the same two images run on every
+# board Mobius supports. On the board (QEMU has no usable Raspberry Pi model).
+#
+# Build:  ./mobius-build --config examples/rpi5-two-vms.toml \
+#             --release mobius-rpi5-<version>.tar.gz --out demo.itb [--fdt <board.dtb>]
+#
+# Addresses are host-physical unless stated otherwise.
+# Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
+#
+# Host-physical layout, all in the first 2 GiB, which every Pi 5 has. What
+# U-Boot loads stays low (U-Boot won't load above its ram_top), clear of TF-A
+# at 0x0-0x7FFFF and U-Boot's load addresses (0x0008_0000, 0x0240_0000-
+# 0x0280_0000). NOVA (moved there by the boot shim) is at the top; U-Boot,
+# which relocates itself up there, isn't needed once NOVA starts:
+#   0x0800_0000  mobius.bin; config.dtb +8 MiB, nova.img +8.5 MiB   16 MiB reserve
+#   0x0900_0000  freertos0.img area                          2 MiB (vm.image_size)
+#   0x0920_0000  freertos1.img area                          2 MiB
+#   0x0A00_0000  mobius.itb staging area (U-Boot load)       32 MiB (boot.fit_size)
+#   0x5000_0000  freertos0 RAM                               16 MiB
+#   0x5200_0000  freertos1 RAM                               16 MiB
+#   0x7C00_0000  NOVA                                        64 MiB (up to 2 GiB)
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "rpi5"                   # board/rpi5/ (soc/bcm2712/)
+
+[nova]
+load_addr = 0x7C00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""                   # NOVA's console is the debug UART too (its board file): its banner shows
+
+[boot]
+image_addr = 0x0800_0000         # where U-Boot places mobius.bin (from the FIT; 2 MiB aligned)
+fit_addr   = 0x0A00_0000         # where boot.scr loads mobius.itb
+fit_size   = "32M"
+
+[vmm]
+console = "uart10"               # the debug UART (3-pin connector between the HDMI ports), 115200 8N1
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos0.img"   # the shell and demo tasks
+image_addr = 0x0900_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5000_0000
+size       = "16M"
+guest_base = 0x4000_0000         # the virtual platform: the same guest layout as on the ZCU102
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart10"
+prefix     = true
+
+[[vm]]
+name       = "freertos1"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos1.img"   # the sensor sampler and reporter
+image_addr = 0x0920_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5200_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart10"
+prefix     = true

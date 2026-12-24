@@ -157,18 +157,27 @@ def overlap(a, asz, b, bsz):
 GUESTS_DEFAULT = os.path.join(os.path.dirname(REPO_ROOT), "mobius-guests")
 
 
+CONFIG_DIR = "."                 # the folder of the configuration being loaded (load)
+
+
 def expand_path(text, where):
     """A file path from the TOML: $VAR / ${VAR} from the environment, then ~. MOBIUS_GUESTS has a
-    default (GUESTS_DEFAULT); any other unset variable is an error rather than an empty string."""
+    default (GUESTS_DEFAULT), and CONFIG_DIR is the configuration file's own folder; any other
+    unset variable is an error rather than an empty string. A relative path is taken from the
+    configuration file's folder (not the current one), so a project folder can hold its
+    configuration and its images together."""
     def var(m):
         name = m.group(1) or m.group(2)
         val = os.environ.get(name)
+        if name == "CONFIG_DIR":
+            val = CONFIG_DIR
         if val is None and name == "MOBIUS_GUESTS":
             val = GUESTS_DEFAULT
         if val is None:
             raise ConfigError(f"{where} = \"{text}\": environment variable ${name} is not set")
         return val
-    return os.path.expanduser(re.sub(r"\$(?:\{(\w+)\}|(\w+))", var, text))
+    path = os.path.expanduser(re.sub(r"\$(?:\{(\w+)\}|(\w+))", var, text))
+    return path if os.path.isabs(path) else os.path.join(CONFIG_DIR, path)
 
 
 def load_vm(vm, where, idx, image_default, guest_uart_default):
@@ -453,6 +462,8 @@ def load_board(name):
 
 
 def load(path):
+    global CONFIG_DIR
+    CONFIG_DIR = os.path.dirname(os.path.abspath(path))
     with open(path, "rb") as f:
         cfg = tomllib.load(f)
 

@@ -1,0 +1,82 @@
+# -----------------------------------------------------------------------------
+# Example: two FreeRTOS VMs, one per core -- Raspberry Pi 4 Model B (4 GB)
+#
+# The example images in images/ (images/LICENSE.txt): freertos0 is a shell with
+# a few demo tasks, freertos1 a sensor sampler and reporter. They are built for
+# the Mobius virtual platform, not for a board: the same two images run on every
+# board Mobius supports. On the board (QEMU has no usable Raspberry Pi model).
+#
+# Build:  ./mobius-build --config examples/rpi4b-two-vms.toml \
+#             --release mobius-rpi4b-<version>.tar.gz --out demo.itb [--fdt <board.dtb>]
+#
+# Addresses are host-physical unless stated otherwise.
+# Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
+#
+# Host-physical layout. U-Boot 2025.01 refuses to load anything above its
+# ram_top (the end of the first RAM bank, below the VideoCore's memory), so what
+# U-Boot places (mobius.itb and its parts) stays in the first bank, clear of the
+# armstub at 0x0, U-Boot's default load addresses (0x0008_0000, 0x0240_0000-
+# 0x0280_0000), the firmware's device tree and U-Boot itself at the top. NOVA
+# (moved by the boot shim) and VM RAM (copied by the VMM) are in the second bank:
+#   0x0800_0000  mobius.bin; config.dtb +8 MiB, nova.img +8.5 MiB   16 MiB reserve
+#   0x0900_0000  freertos0.img area                          2 MiB (vm.image_size)
+#   0x0920_0000  freertos1.img area                          2 MiB
+#   0x0A00_0000  mobius.itb staging area (U-Boot load)       32 MiB (boot.fit_size)
+#   0x5000_0000  freertos0 RAM                               16 MiB
+#   0x5200_0000  freertos1 RAM                               16 MiB
+#   0xF800_0000  NOVA                                        64 MiB (up to the peripherals)
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "rpi4b"                  # board/rpi4b/ (soc/bcm2711/)
+
+[nova]
+load_addr = 0xF800_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = "nouart"             # NOVA's own console is the mini-UART, which this setup doesn't enable
+                                 # (config.txt gives UART0 to Mobius): keep NOVA off it
+
+[boot]
+image_addr = 0x0800_0000         # where U-Boot places mobius.bin (from the FIT; 2 MiB aligned)
+fit_addr   = 0x0A00_0000         # where boot.scr loads mobius.itb
+fit_size   = "32M"
+
+[vmm]
+console = "uart0"                # PL011 UART0 on GPIO 14 (TX, pin 8) / 15 (RX, pin 10), 115200 8N1
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos0.img"   # the shell and demo tasks
+image_addr = 0x0900_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5000_0000
+size       = "16M"
+guest_base = 0x4000_0000         # the virtual platform: the same guest layout as on the ZCU102
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true
+
+[[vm]]
+name       = "freertos1"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos1.img"   # the sensor sampler and reporter
+image_addr = 0x0920_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5200_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true

@@ -5,15 +5,18 @@ your guest OS images and a Mobius release archive for your board.
 
 Usage:
   mobius-build --config my.toml --release mobius-<board>-<version>.tar.gz \\
-               --fdt <board.dtb> --out my.itb [--work <dir>]
+               [--out my.itb] [--fdt <board.dtb>] [--work <dir>]
 
   --config   the system's configuration (TOML): the board, the VMs, and
              where their OS images are (vm.image, or vm.linux.kernel and
-             vm.linux.initramfs)
+             vm.linux.initramfs). Relative paths are from the configuration's
+             folder, so a project folder can hold it and its images.
   --release  the release archive for the board (or the folder it unpacks to)
-  --fdt      the board's device tree: U-Boot's bootm wants one in the FIT
-             (Mobius doesn't use it); the one your U-Boot build made
-  --out      the FIT image to write, any name
+  --fdt      the board's device tree, for a board: U-Boot's bootm wants one
+             in the FIT (Mobius doesn't use it); the one your U-Boot build
+             made. Without it the image is for QEMU (mobius-run-qemu) only.
+  --out      the FIT image to write, any name (default: the configuration's
+             name, .itb, next to it: my-project/my.toml -> my-project/my.itb)
   --work     where to put the intermediate files (default: <out>.d)
 
 What it does:
@@ -142,17 +145,19 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("--config", required=True)
     ap.add_argument("--release", required=True)
-    ap.add_argument("--fdt", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--fdt")
+    ap.add_argument("--out")
     ap.add_argument("--work")
     a = ap.parse_args()
 
+    if not a.out:
+        a.out = os.path.splitext(a.config)[0] + ".itb"
     need_program("dtc", "device-tree-compiler")
     need_program("mkimage", "u-boot-tools")
     work = os.path.abspath(a.work or a.out + ".d")
     gen = os.path.join(work, "gen")
     os.makedirs(gen, exist_ok=True)
-    if not os.path.isfile(a.fdt):
+    if a.fdt and not os.path.isfile(a.fdt):
         fail(f"--fdt {a.fdt}: no such file")
 
     # 1-2. the release and the configuration
@@ -193,7 +198,9 @@ def main():
 
     # 5. the FIT
     its = os.path.join(work, "mobius.its")
-    run([sys.executable, os.path.join(HERE, "mkits.py"), work, os.path.abspath(a.fdt), its], "mkits")
+    # Without --fdt the FIT's fdt part (only for bootm) is the configuration DTB: fine for QEMU
+    fdt = os.path.abspath(a.fdt) if a.fdt else dtb
+    run([sys.executable, os.path.join(HERE, "mkits.py"), work, fdt, its], "mkits")
     run(["mkimage", "-f", its, os.path.abspath(a.out)], "mkimage")
     size = os.path.getsize(a.out)
     if size > c["fit_size"]:
@@ -205,8 +212,11 @@ def main():
           f"{len(c['vms'])} VM(s): {', '.join(v['name'] for v in c['vms'])}")
     if not r.get("hardware_tested"):
         print(f"mobius-build:   note: this release was not run on a {r['board']} board before it was published")
-    print(f"mobius-build:   U-Boot: load {os.path.basename(a.out)} at {c['fit_addr']:#x} (boot.fit_addr), then "
-          f"bootm {c['fit_addr']:#x}")
+    if a.fdt:
+        print(f"mobius-build:   U-Boot: load {os.path.basename(a.out)} at {c['fit_addr']:#x} (boot.fit_addr), then "
+              f"bootm {c['fit_addr']:#x}")
+    else:
+        print(f"mobius-build:   for QEMU (no --fdt): mobius-run-qemu {a.out}")
 
 
 if __name__ == "__main__":

@@ -65,13 +65,12 @@ example Ubuntu's `qemu-system-arm` package), no vendor tools.
 
 | Feature | Status |
 |---|:-:|
-| `mobius-run-qemu`: run a Möbius image in QEMU | ⬜ |
-| ZCU102 releases in QEMU's ZCU102 model | ⬜ ⁵ |
+| `mobius-run-qemu`: run a Möbius image in QEMU | ✅ |
+| ZCU102 releases in QEMU's ZCU102 model | ✅ |
 | `qemu-virt` board: QEMU's generic `virt` machine (GICv2) | ⬜ |
-| `qemu-virt-gicv3` board: `virt` with a GICv3 | ⬜ ⁶ |
+| `qemu-virt-gicv3` board: `virt` with a GICv3 | ⬜ ⁵ |
 
-⁵ Möbius's own tests already run there; customers need `mobius-run-qemu`.
-⁶ Needs the virtual GICv3 that the TI AM62x boards need too.
+⁵ Needs the virtual GICv3 that the TI AM62x boards need too.
 
 **`mobius-run-qemu`.** A command in the SDK that boots the image
 `mobius-build` made in QEMU, the way U-Boot's `bootm` would on the board:

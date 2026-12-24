@@ -16,7 +16,7 @@ A box is ticked when the feature has run on that board, not just built.
 | **Virtual devices** | | | |
 | virtio-console | ✅ | ✅ | ✅ |
 | virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ |
-| Virtual network adapters (virtio-net) between VMs | ⬜ | ⬜ | ⬜ |
+| Virtual network adapters (virtio-net) between VMs | ✅ | ⬜ | ⬜ |
 | Virtual network adapters to the board's network | ⬜ | ⬜ | ⬜ |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |

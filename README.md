@@ -10,20 +10,22 @@ This repository is the **Möbius SDK**: what you need to build a boot image
 for your board from **your own guest OS images** and a TOML configuration,
 using prebuilt Möbius binaries. It contains no Möbius hypervisor source code.
 
-**Status: the tool works; no release archive is published yet.** The
-release archives (the prebuilt binaries for each board) will be published
-with the first release; the Docker image will follow.
+**Status: release 0.1.0** (2026-12-23): release archives for the ZCU102, the
+Raspberry Pi 4B and the Raspberry Pi 5, on this repository's
+[Releases](https://github.com/JohnLeClair/Mobius/releases) page (with
+`SHA256SUMS`). The Möbius binaries in them are for **evaluation**: you may
+use, copy and share them to try out and evaluate Möbius (their
+`LICENSES/README.txt`). The Docker image will follow.
 
 ## Quick start: two VMs in QEMU, no board needed
 
 ```bash
 sudo apt install qemu-system-arm device-tree-compiler u-boot-tools
 git clone https://github.com/JohnLeClair/Mobius.git && cd Mobius
-./mobius-build --config examples/zcu102-two-vms.toml --release mobius-zcu102-<version>.tar.gz
+wget https://github.com/JohnLeClair/Mobius/releases/download/v0.1.0/mobius-zcu102-0.1.0.tar.gz
+./mobius-build --config examples/zcu102-two-vms.toml --release mobius-zcu102-0.1.0.tar.gz
 ./mobius-run-qemu examples/zcu102-two-vms.itb
 ```
-
-(The release archive comes with a Möbius release; see "Status" above.)
 
 QEMU runs the ZCU102 image in its own model of the board. You get the Möbius
 console menu: type `0` and Enter for freertos0, a shell with demo tasks

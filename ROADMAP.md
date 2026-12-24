@@ -58,6 +58,41 @@ another VM's memory or devices. A proof covers what the specification
 states and what the proof assumes (such as the NOVA microhypervisor and the
 hardware behaving as documented); both will be published with it.
 
+## Running in QEMU
+
+For trying Möbius without a board. Only standard QEMU is needed (for
+example Ubuntu's `qemu-system-arm` package), no vendor tools.
+
+| Feature | Status |
+|---|:-:|
+| `mobius-run-qemu`: run a Möbius image in QEMU | ⬜ |
+| ZCU102 releases in QEMU's ZCU102 model | ⬜ ⁵ |
+| `qemu-virt` board: QEMU's generic `virt` machine (GICv2) | ⬜ |
+| `qemu-virt-gicv3` board: `virt` with a GICv3 | ⬜ ⁶ |
+
+⁵ Möbius's own tests already run there; customers need `mobius-run-qemu`.
+⁶ Needs the virtual GICv3 that the TI AM62x boards need too.
+
+**`mobius-run-qemu`.** A command in the SDK that boots the image
+`mobius-build` made in QEMU, the way U-Boot's `bootm` would on the board:
+`mobius-run-qemu my-system.itb`. The board's device tree for
+`mobius-build --fdt` becomes optional for images that only run in QEMU.
+
+**ZCU102 releases in QEMU's ZCU102 model.** QEMU's `xlnx-zcu102` machine has
+the board's GIC, UARTs and memory map, so the very same ZCU102 release and
+image run in QEMU and on the board.
+
+**`qemu-virt` board.** QEMU's generic `virt` machine, in every QEMU on Linux,
+macOS and Windows, as a board of its own with its own release archive. It is
+the stand-in for the Raspberry Pi boards (QEMU has no usable model of them):
+guests are built for the Möbius virtual platform, so a FreeRTOS or Linux VM
+tested on `qemu-virt` runs unchanged on a Raspberry Pi 4B or 5; only the
+board section and addresses of the configuration differ. The RAM size is
+yours to choose.
+
+**`qemu-virt-gicv3` board.** The same with a GICv3: the stand-in for the TI
+AM62x boards, which QEMU doesn't model either.
+
 ## What each feature means
 
 **virtio-console.** Each Linux VM gets a standard virtio console

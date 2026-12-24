@@ -11,9 +11,9 @@ for your board from **your own guest OS images** and a TOML configuration,
 using prebuilt Möbius binaries. It contains no Möbius hypervisor source code.
 
 **Status: release 0.1.0** (2026-12-23): release archives for the ZCU102, the
-Raspberry Pi 4B and the Raspberry Pi 5, on this repository's
-[Releases](https://github.com/JohnLeClair/Mobius/releases) page (with
-`SHA256SUMS`). The Möbius binaries in them are for **evaluation**: you may
+Raspberry Pi 4B and the Raspberry Pi 5, in this repository:
+[`releases/v0.1.0/`](releases/v0.1.0/) (with `SHA256SUMS` and the
+[release notes](releases/v0.1.0/RELEASE-NOTES.md)). The Möbius binaries in them are for **evaluation**: you may
 use, copy and share them to try out and evaluate Möbius (their
 `LICENSES/README.txt`). The Docker image will follow.
 
@@ -22,8 +22,7 @@ use, copy and share them to try out and evaluate Möbius (their
 ```bash
 sudo apt install qemu-system-arm device-tree-compiler u-boot-tools
 git clone https://github.com/JohnLeClair/Mobius.git && cd Mobius
-wget https://github.com/JohnLeClair/Mobius/releases/download/v0.1.0/mobius-zcu102-0.1.0.tar.gz
-./mobius-build --config examples/zcu102-two-vms.toml --release mobius-zcu102-0.1.0.tar.gz
+./mobius-build --config examples/zcu102-two-vms.toml --release releases/v0.1.0/mobius-zcu102-0.1.0.tar.gz
 ./mobius-run-qemu examples/zcu102-two-vms.itb
 ```
 

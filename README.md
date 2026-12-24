@@ -44,6 +44,9 @@ Möbius runs today on:
 | Raspberry Pi 4 Model B | Broadcom BCM2711 (4x Cortex-A72) | FreeRTOS, Linux |
 | Raspberry Pi 5 | Broadcom BCM2712 (4x Cortex-A76) | FreeRTOS, Linux |
 
+What comes next (using all of the RAM, device pass-through) is in
+[ROADMAP.md](ROADMAP.md), with a chart of what is done on each board.
+
 ## What is in this repository
 
 - `NOVA/`: the NOVA microhypervisor, as a submodule. It is our fork

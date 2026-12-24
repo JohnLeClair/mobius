@@ -1,0 +1,76 @@
+# Example configuration for mobius-build (README.md). Set IMAGES to the folder
+# with your OS images first:  export IMAGES=/path/to/your/images
+#
+# -----------------------------------------------------------------------------
+# NOVA + two FreeRTOS VMs, one per core -- Xilinx ZCU102 (Zynq UltraScale+)
+#
+# Consumed by tools/novacfg.py, which validates it and generates the headers,
+# linker scripts and make variables used by the NOVA root task (VMM), the
+# FreeRTOS guest and the boot image.
+#
+# Addresses are host-physical unless stated otherwise.
+# Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "zcu102"                 # board/zcu102/ (NOVA BOARD=, UARTs, GIC: board/zcu102/board.toml)
+cpus  = 4                        # Cortex-A53 cores present
+
+[[platform.ram]]                 # DDR banks that partitions may use (repeat for more banks)
+base = 0x0000_0000
+size = "2G"
+
+[nova]
+load_addr = 0x7c00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""                   # NOVA options: nosmmu, nouart, ... (space separated)
+
+[boot]
+image_addr = 0x1000_0000         # where U-Boot / QEMU places build/mobius.bin (2 MiB aligned)
+# fit_addr = 0x2000_0000          # where U-Boot loads the single image mobius.itb (make fit; default)
+
+[vmm]
+console = "uart0"                # serialized console for all VMs (output + keyboard input): uart0 | uart1 | none
+
+# [debug]
+# gdb    = "uart1"               # gdb stub on this UART (115200 8N1): uart1 | none. QEMU: TCP port 1234
+# gdb_vm = "freertos0"           # VM gdb attaches to first (default: the first VM)
+
+# One [[vm]] table per VM (each on its own core). Its [vm.memory] and [vm.console]
+# sub-tables follow it. See config/zcu102-two-vms.toml.
+[[vm]]
+name       = "freertos0"         # also the image file name: build/freertos0.img
+cpu        = 1                   # physical core the guest vCPU is pinned to (one VM per core)
+priority   = 64                  # NOVA scheduling priority (1..126; root task uses 127)
+budget_ms  = 10                  # NOVA scheduling budget (time slice)
+image      = "$IMAGES/freertos0.img"   # a Mobius guest image (docs/guest-image-format.md)
+image_addr = 0x1100_0000         # where U-Boot / QEMU places build/freertos0.img (4 KiB aligned)
+
+[vm.memory]
+phys_base  = 0x4000_0000         # host-physical base of the guest RAM
+size       = "16M"               # amount of RAM handed to the guest
+guest_base = 0x4000_0000         # guest-physical address of that RAM (default: phys_base)
+
+[vm.console]                     # guest consoles: virtio-console (log port 0, shell port 1) + early vUART
+guest_addr = 0xff00_0000         # guest-physical address of the (output-only) virtual Cadence UART
+virtio_addr = 0xa000_0000        # guest-physical address of the virtio-console device (virtio-mmio)
+virtio_irq  = 80                 # its interrupt (INTID, SPI 48)
+backend    = "uart0"             # must equal vmm.console (all VMs share the serialized console)
+prefix     = true                # prefix each guest line with "[<name>] "
+
+[[vm]]
+name       = "freertos1"
+cpu        = 2                   # a different core from freertos0
+priority   = 64
+budget_ms  = 10
+image      = "$IMAGES/freertos1.img"
+image_addr = 0x1200_0000         # build/freertos1.img goes here
+
+[vm.memory]
+phys_base  = 0x4200_0000         # right after freertos0's 16 MiB
+size       = "16M"
+guest_base = 0x4000_0000         # each VM has its own guest-physical space: same layout as freertos0
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"             # shares the serialized console with freertos0 (lines are prefixed)
+prefix     = true

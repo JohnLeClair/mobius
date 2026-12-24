@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""mobius-build: see tools/mobius_build.py, or run mobius-build --help."""
+import os
+import runpy
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+runpy.run_path(os.path.join(sys.path[0], "mobius_build.py"), run_name="__main__")

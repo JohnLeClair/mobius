@@ -1,0 +1,32 @@
+# -----------------------------------------------------------------------------
+# Raspberry Pi 5 Model B (any RAM size): Broadcom BCM2712.
+#
+# Board data for tools/novacfg.py (selected by platform.board = "rpi5"). What
+# every BCM2712 board shares (cores, GIC, the PL011 debug UART, ID registers)
+# is in soc/bcm2712/; this file adds what is particular to the Pi 5: NOVA's
+# board name, its RAM and the UART it brings out. Its SD card rules (config.txt,
+# U-Boot from Buildroot) are in board.mk. See docs/rpi5-bringup.md.
+# -----------------------------------------------------------------------------
+
+[board]
+description = "Raspberry Pi 5 Model B (Broadcom BCM2712, 4x Cortex-A76)"
+soc         = "bcm2712"              # soc/bcm2712/soc.toml
+nova_board  = "broadcom_bcm2712"     # NOVA's BOARD= value (our NOVA fork, branch mobius-rpi5)
+
+# RAM: within the first 2 GiB, which every Pi 5 has (2, 4, 8 and 16 GB boards),
+# so the same configuration runs on all of them. The firmware's memory node (8 GB
+# Pi 5, 2026-12-23) has banks 0x0-0x3FC0_0000, 0x4000_0000-0x1_0000_0000 and
+# 4 GiB above 4 GiB; the 4 MiB at 0x3FC0_0000 are the firmware's (its bootloader
+# config is there). TF-A uses 0x0-0x7FFFF. A configuration for a bigger board can
+# list more with [[platform.ram]]. U-Boot won't load files above its ram_top, so
+# what U-Boot loads (mobius.itb, the boot image, the image areas) stays low
+# (below the firmware's device tree at ~0x2EFE_C000).
+[[board.ram]]
+base = 0x0000_0000
+size = 0x3FC0_0000
+
+[[board.ram]]
+base = 0x4000_0000
+size = 0x4000_0000
+
+# QEMU (6.2 here) has no Raspberry Pi 5 machine: this board is tested on hardware only.

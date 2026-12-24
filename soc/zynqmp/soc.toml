@@ -1,0 +1,50 @@
+# -----------------------------------------------------------------------------
+# Xilinx Zynq UltraScale+ MPSoC (ZynqMP): 4x Cortex-A53, GIC-400, Cadence UARTs.
+#
+# SoC data for tools/novacfg.py: everything that is the same on every ZynqMP
+# board. A board (board/<name>/board.toml) names this SoC with soc = "zynqmp";
+# novacfg reads this file first and the board's on top of it (a board's value
+# wins; tables merge key by key). The UART driver is drivers/uart/cdns/
+# (uart_driver below). See board/README.md.
+# -----------------------------------------------------------------------------
+
+[soc]
+description = "Xilinx Zynq UltraScale+ MPSoC"
+cpus        = 4                      # Cortex-A53 cores (a board or platform.cpus may say fewer)
+cpu         = "cortex-a53"           # compiler -mtune/-mcpu, and the guests' DT cpu compatible "arm,<cpu>"
+gic         = "gicv2"                # GIC generation: the guests' virtual platform flavour (see novacfg)
+uart_driver = "cdns"                 # drivers/uart/cdns/ (Cadence UART)
+standalone  = true                   # Vitis standalone VMs (vm.os = "standalone") are available
+
+[gic]                                # GIC-400
+gicv_page0 = 0xF906_0000             # virtual CPU interface (GICV), mapped as each guest's GICC
+gicv_page1 = 0xF907_0000             # its second 4 KiB page (ZynqMP aliases GIC-400 pages at 64 KiB)
+
+# Physical UARTs (Cadence, uart_cdns.c): register page and RX interrupt (GIC INTID,
+# level-triggered). Names are what configs use: vmm.console, debug.gdb, ...
+# A board adds its QEMU -serial index (qemu_serial) to the ones it brings out.
+[uart.uart0]
+phys  = 0xFF00_0000
+intid = 53                           # SPI 21
+
+[uart.uart1]
+phys  = 0xFF01_0000
+intid = 54                           # SPI 22
+
+# CPU ID registers as guests read them. NOVA traps every guest read of the ID
+# registers (HCR_EL2.TID3) to the VMM, which answers from this table; a
+# register not listed reads as 0. Values: the Cortex-A53 r0p4 of the ZynqMP
+# (A53 TRM), reduced to what a VM has: EL0/EL1 AArch64 only (no EL2/EL3, no
+# AArch32), no PMU, the minimum of 2 breakpoints / 2 watchpoints (guest debug
+# registers are RAZ/WI), GIC memory-mapped (GICv2, no system registers).
+# The ZynqMP's A53s have the crypto extension (checked on a ZCU102).
+[cpu.id_regs]
+ID_AA64PFR0_EL1  = 0x0000_0000_0000_0011  # EL0 + EL1 AArch64, FP + AdvSIMD, no GIC sysregs
+ID_AA64PFR1_EL1  = 0
+ID_AA64DFR0_EL1  = 0x0000_0000_0010_1006  # Armv8.0 debug, 2 BRPs, 2 WRPs, no PMU (A53: 0x10305106)
+ID_AA64DFR1_EL1  = 0
+ID_AA64ISAR0_EL1 = 0x0000_0000_0001_1120  # AES + PMULL, SHA1, SHA256, CRC32
+ID_AA64ISAR1_EL1 = 0
+ID_AA64MMFR0_EL1 = 0x0000_0000_0000_1122  # 40-bit PA, 16-bit ASID, mixed endian, 4K + 64K granules
+ID_AA64MMFR1_EL1 = 0
+ID_AA64MMFR2_EL1 = 0

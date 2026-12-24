@@ -1,0 +1,53 @@
+# -----------------------------------------------------------------------------
+# Broadcom BCM2712 (Raspberry Pi 5, Compute Module 5): 4x Cortex-A76, GIC-400,
+# PL011 debug UART.
+#
+# SoC data for tools/novacfg.py: what is the same on every BCM2712 board. A
+# board (board/<name>/board.toml) names it with soc = "bcm2712"; novacfg reads
+# this file first and the board's on top of it. The UART driver is
+# drivers/uart/pl011/ (the same as the BCM2711's). See board/README.md and
+# docs/rpi4-study.md, section 4c.
+#
+# Values from Raspberry Pi's device tree (bcm2712.dtsi, bcm2712-rpi-5-b.dts).
+# Peripherals are above 4 GiB: the soc bus maps 0x7c000000 to 0x10_7c00_0000.
+# NOVA's board file is NOVA/inc/aarch64/board_broadcom_bcm2712.hpp (our NOVA
+# fork, branch mobius-rpi5). Runs on a Pi 5 (2026-12-23); facts marked (verify)
+# are not yet checked.
+# -----------------------------------------------------------------------------
+
+[soc]
+description = "Broadcom BCM2712"
+cpus        = 4                      # Cortex-A76 cores (MPIDR 0x000, 0x100, 0x200, 0x300)
+cpu         = "cortex-a76"           # compiler -mtune/-mcpu, and the guests' DT cpu compatible "arm,<cpu>"
+gic         = "gicv2"                # GIC-400: the same virtual platform as the ZynqMP and BCM2711
+standalone  = false                  # no Vitis standalone BSP for this SoC
+uart_driver = "pl011"                # drivers/uart/pl011/
+
+[gic]                                # GIC-400 at 0x10_7FFF_8000: GICD +0x1000, GICC +0x2000, GICH +0x4000,
+gicv_page0 = 0x10_7FFF_E000          # GICV +0x6000 (8 KiB, two 4 KiB pages)
+gicv_page1 = 0x10_7FFF_F000
+
+# Physical UARTs (ARM PL011): register block and RX interrupt (GIC INTID).
+# uart10 is the debug UART on the Pi 5's 3-pin connector (between the HDMI
+# ports), the console of the firmware, U-Boot and NOVA. Its interrupt is
+# SPI 121 = INTID 153. The UARTs on the 40-pin header are in the RP1 chip,
+# behind PCIe: not usable this early.
+[uart.uart10]
+phys  = 0x10_7D00_1000
+intid = 153
+
+# CPU ID registers as guests read them (trapped by NOVA, answered by the VMM;
+# unlisted registers read as 0). Reduced as for the BCM2711: EL0/EL1 AArch64,
+# FP + AdvSIMD, CRC32, no PMU, 2 breakpoints / 2 watchpoints, GIC memory-mapped.
+# The A76 has more (crypto, atomics, dot product); telling a guest less is always
+# safe, and more can be added once 'cpu' in a VM has been checked on a Pi 5.
+[cpu.id_regs]
+ID_AA64PFR0_EL1  = 0x0000_0000_0000_0011  # EL0 + EL1 AArch64, FP + AdvSIMD, no GIC sysregs
+ID_AA64PFR1_EL1  = 0
+ID_AA64DFR0_EL1  = 0x0000_0000_0010_1006  # Armv8.0 debug, 2 BRPs, 2 WRPs, no PMU
+ID_AA64DFR1_EL1  = 0
+ID_AA64ISAR0_EL1 = 0x0000_0000_0001_0000  # CRC32 only (the A76 has more: not told yet)
+ID_AA64ISAR1_EL1 = 0
+ID_AA64MMFR0_EL1 = 0x0000_0000_0000_1122  # 40-bit PA (the A76's), 16-bit ASID, mixed endian, 4K + 64K granules (verify)
+ID_AA64MMFR1_EL1 = 0
+ID_AA64MMFR2_EL1 = 0

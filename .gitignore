@@ -1,5 +1,6 @@
 # Build output of the SDK tool
 *.itb
+*.itb.d/
 build/
 
 # Python

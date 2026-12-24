@@ -10,29 +10,51 @@ This repository is the **Möbius SDK**: what you need to build a boot image
 for your board from **your own guest OS images** and a TOML configuration,
 using prebuilt Möbius binaries. It contains no Möbius hypervisor source code.
 
-**Status: in preparation.** There is no release yet. This page describes
-where the SDK is going; the tool and the first release archives will follow.
+**Status: the tool works; no release archive is published yet.** The
+release archives (the prebuilt binaries for each board) will be published
+with the first release; the Docker image will follow.
 
-## How it will work
+## How it works
 
-1. Write a configuration (`my-system.toml`): your board, your VMs (core,
-   RAM, console), and **where your OS images are**: a FreeRTOS or bare-metal
-   image, or a Linux kernel `Image` and initramfs. You build those images
-   yourself, with your own tools.
-2. Run the build tool:
+You need:
+- a **release archive** for your board, `mobius-<board>-<version>.tar.gz`:
+  the prebuilt Möbius binaries, NOVA and a manifest (`manifest.toml`) that
+  says what they are and holds the SHA-256 of every file;
+- a **configuration** (TOML): your board, your VMs (core, RAM, console,
+  vsock) and **where your OS images are**. Examples are in `examples/`;
+- **your OS images**, built with your own tools: a Möbius guest image
+  ([docs/guest-image-format.md](docs/guest-image-format.md)) for FreeRTOS or
+  bare metal, or an arm64 Linux kernel `Image` and an initramfs;
+- the **board's device tree** (`.dtb`) from your U-Boot build: U-Boot's
+  `bootm` wants one in the image (Möbius doesn't use it);
+- Python 3, `dtc` and `mkimage` (Ubuntu: `sudo apt install
+  device-tree-compiler u-boot-tools`).
 
-   ```bash
-   mobius-build --config my-system.toml --out my-system.itb
-   ```
+Then:
 
-   It checks the configuration and the images, and packs them with the
-   prebuilt Möbius binaries for your board and NOVA into one U-Boot FIT
-   image, under the name you choose.
-3. Copy the image and your board's boot files to the boot medium (SD card),
-   and boot.
+```bash
+export IMAGES=/path/to/your/images          # the examples use $IMAGES/...
+./mobius-build --config examples/zcu102-two-vms.toml \
+               --release mobius-zcu102-0.1.0.tar.gz \
+               --fdt system.dtb --out my-system.itb
+```
 
-The tool will also be available as a Docker image, so the same build runs
-on Linux, Windows and macOS with fixed tool versions.
+`mobius-build`:
+1. checks the release: every file against its SHA-256, that it is for the
+   configuration's board, and that it reads the formats this tool writes;
+2. checks the configuration, and that the release's binaries support
+   everything it uses (the debug binary, with the gdb stub, when the
+   configuration sets `debug.gdb`);
+3. writes the configuration DTB ([docs/config-dtb.md](docs/config-dtb.md))
+   and the boot parameter block ([docs/boot-params.md](docs/boot-params.md)),
+   and checks each OS image against its VM; it packs each Linux VM with a
+   device tree it writes for the VM;
+4. packs everything into one U-Boot FIT image, under the name you chose,
+   and prints how to boot it.
+
+Copy the image and your board's boot files to the boot medium (SD card)
+and, at the U-Boot prompt, load it at `boot.fit_addr` and `bootm` it, for
+example `fatload mmc 0 0x20000000 my-system.itb; bootm 0x20000000`.
 
 ## Boards
 
@@ -49,6 +71,14 @@ What comes next (using all of the RAM, device pass-through) is in
 
 ## What is in this repository
 
+- `mobius-build`: the tool. `tools/`: what it uses.
+- `board/`, `soc/`: the boards and SoCs Möbius supports (their UARTs, RAM,
+  GIC, guest ID registers).
+- `include/mobius/`: the guest-side contract (the virtual platform's
+  devices, the VM info block) and the boot parameter block.
+- `docs/`: the formats: guest images, the configuration DTB, the boot
+  parameter block.
+- `examples/`: configurations to start from.
 - `NOVA/`: the NOVA microhypervisor, as a submodule. It is our fork
   ([JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA), branch
   `mobius-rpi5`) of NOVA with board files added (for example the BCM2712).

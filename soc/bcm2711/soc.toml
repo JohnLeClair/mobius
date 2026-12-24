@@ -1,0 +1,69 @@
+# -----------------------------------------------------------------------------
+# Broadcom BCM2711 (Raspberry Pi 4 Model B, Compute Module 4): 4x Cortex-A72,
+# GIC-400, PL011 UARTs.
+#
+# SoC data for tools/novacfg.py: everything that is the same on every BCM2711
+# board. A board (board/<name>/board.toml) names it with soc = "bcm2711";
+# novacfg reads this file first and the board's on top of it. The UART driver
+# is drivers/uart/pl011/ (uart_driver below). Addresses are the ARM
+# view in "low peripheral" mode (peripherals at 0xFC00_0000-0xFFFF_FFFF), the
+# Raspberry Pi firmware's default. See board/README.md and docs/rpi4-study.md.
+#
+# Facts marked (verify) come from the BCM2711 device tree / documentation and
+# haven't been checked on a board running Mobius yet. The GICV address and the
+# PL011 interrupt were confirmed on a Pi 4B running Mobius (2026-12-19).
+# -----------------------------------------------------------------------------
+
+[soc]
+description = "Broadcom BCM2711"
+cpus        = 4                      # Cortex-A72 cores
+cpu         = "cortex-a72"           # compiler -mtune/-mcpu, and the guests' DT cpu compatible "arm,<cpu>"
+gic         = "gicv2"                # GIC-400: the same virtual platform as the ZynqMP, so VM images carry over
+standalone  = false                  # no Vitis standalone BSP for this SoC
+uart_driver = "pl011"                # drivers/uart/pl011/
+
+[gic]                                # GIC-400 at 0xFF84_0000: GICD +0x1000, GICC +0x2000, GICH +0x4000,
+gicv_page0 = 0xFF84_6000             # GICV +0x6000 (8 KiB, two 4 KiB pages, no 64 KiB aliasing) (Pi 4B)
+gicv_page1 = 0xFF84_7000
+
+# Physical UARTs (ARM PL011, uart_pl011.c): register block and RX interrupt (GIC
+# INTID). All PL011s share one interrupt, SPI 121 = INTID 153 (Pi 4B): the
+# first user (normally the console) gets it, a second one (e.g. a gdb UART)
+# is polled every 10 ms. UART1 is the mini-UART (another driver; not used).
+# UART0 is on GPIO 14/15 with dtoverlay=disable-bt; UART2-5 need their own
+# dtoverlay (uart2 ... uart5) and other GPIO pins.
+[uart.uart0]
+phys  = 0xFE20_1000
+intid = 153
+
+[uart.uart2]
+phys  = 0xFE20_1400
+intid = 153
+
+[uart.uart3]
+phys  = 0xFE20_1600
+intid = 153
+
+[uart.uart4]
+phys  = 0xFE20_1800
+intid = 153
+
+[uart.uart5]
+phys  = 0xFE20_1A00
+intid = 153
+
+# CPU ID registers as guests read them (trapped by NOVA, answered by the VMM;
+# unlisted registers read as 0). Cortex-A72 r0p3 values (A72 TRM), reduced as
+# for the ZynqMP: EL0/EL1 AArch64 only, no PMU, 2 breakpoints / 2 watchpoints,
+# GIC memory-mapped. The BCM2711's A72s have NO crypto extension: ISAR0 is
+# CRC32 only, so guests never use AES/SHA instructions that don't exist.
+[cpu.id_regs]
+ID_AA64PFR0_EL1  = 0x0000_0000_0000_0011  # EL0 + EL1 AArch64, FP + AdvSIMD, no GIC sysregs
+ID_AA64PFR1_EL1  = 0
+ID_AA64DFR0_EL1  = 0x0000_0000_0010_1006  # Armv8.0 debug, 2 BRPs, 2 WRPs, no PMU (A72: 0x10305106)
+ID_AA64DFR1_EL1  = 0
+ID_AA64ISAR0_EL1 = 0x0000_0000_0001_0000  # CRC32 only: no AES, PMULL, SHA1, SHA256 (verify)
+ID_AA64ISAR1_EL1 = 0
+ID_AA64MMFR0_EL1 = 0x0000_0000_0000_1124  # 44-bit PA, 16-bit ASID, mixed endian, 4K + 64K granules (verify)
+ID_AA64MMFR1_EL1 = 0
+ID_AA64MMFR2_EL1 = 0

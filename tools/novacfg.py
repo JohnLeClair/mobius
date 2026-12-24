@@ -1,0 +1,887 @@
+#!/usr/bin/env python3
+"""
+novacfg.py - validate a NOVA/FreeRTOS partition TOML file and generate build inputs.
+
+Usage: novacfg.py <config.toml> <output-dir>
+
+The board (platform.board) selects board/<board>/board.toml, and the board
+names its SoC (soc/<soc>/soc.toml). Together they supply everything
+hardware-specific: the SoC its cores, CPU model, GIC generation and
+addresses, UART addresses and interrupts and ID registers; the board NOVA's
+BOARD name, RAM, which UARTs it brings out and the QEMU machine (see
+board/README.md). What guests see is the Mobius virtual platform for the
+SoC's GIC generation (VPLAT below), the same on every board.
+
+Generates in <output-dir>:
+  config.mk        make variables (addresses, NOVA board/cmdline, QEMU hints)
+  config.dts       the configuration DTB's source (docs/config-dtb.md): what the root task reads
+  vmm_config.h     #defines for the NOVA root task (VMM): only what is the same for the board
+  <vm>/guest_config.h  each VM's layout, which its image is checked against (mkguestimg.py,
+                   checkguestimg.py, mklinuximg.py); guests themselves don't include it
+  boot_config.h    #defines for the boot shim: only the board's first UART
+  boot_params.bin  the boot parameter block for this configuration (docs/boot-params.md)
+"""
+
+import os
+import re
+import struct
+import sys
+
+try:
+    import tomllib                      # Python >= 3.11
+except ImportError:
+    try:
+        import tomli as tomllib         # pip install tomli
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import minitoml as tomllib      # bundled fallback (strict TOML subset)
+
+MiB = 1 << 20
+GiB = 1 << 30
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BOARD_ROOT = os.path.join(REPO_ROOT, "board")
+SOC_ROOT = os.path.join(REPO_ROOT, "soc")
+
+# Board + SoC data (board/<board>/board.toml, soc/<soc>/soc.toml), filled in by load_board()
+UARTS = {}                       # name -> {"phys", "intid", "qemu_serial"}
+GUEST_GICD = GUEST_GICC = 0      # guest-physical GIC distributor (emulated) / CPU interface (GICV)
+
+# The Mobius virtual platform: the guest-physical addresses of what the VMM
+# emulates or maps for every VM, per GIC generation. It is the same on every
+# board of that generation, so a VM image runs on any of them. (The addresses
+# are the ZynqMP's, where Mobius started; vm.console.virtio_addr / virtio_irq
+# and vm.memory stay per VM.) "gicv3" (e.g. the TI AM62x: no GICV to map) needs
+# a virtual GICv3 in the VMM first: docs/rpi4-study.md.
+VPLAT = {
+    "gicv2": {"gicd": 0xF901_0000, "gicc": 0xF902_0000, "uart": 0xFF00_0000,
+              "virtio": 0xA000_0000, "virtio_irq": 80, "vsock": 0xA000_1000, "vsock_irq": 81},
+}
+# The same values as the guests see them: include/mobius/vplat_<gen>.h (checked by check_vplat_header)
+VPLAT_HEADER_KEYS = {"gicd": "MOBIUS_VPLAT_GICD", "gicc": "MOBIUS_VPLAT_GICC", "uart": "MOBIUS_VPLAT_UART",
+                     "virtio": "MOBIUS_VPLAT_VIRTIO", "virtio_irq": "MOBIUS_VPLAT_VIRTIO_IRQ",
+                     "vsock": "MOBIUS_VPLAT_VSOCK", "vsock_irq": "MOBIUS_VPLAT_VSOCK_IRQ"}
+
+NOVA_SPAN = 64 * MiB             # NOVA image + kernel memory, from its linker script
+NOVA_ALIGN = 16 * MiB            # ALIGNMENT_NOVA
+IMAGE_RESERVE = 16 * MiB         # upper bound reserved for the boot image
+FIT_RESERVE = 16 * MiB           # default boot.fit_size: where U-Boot loads mobius.itb before unpacking it
+# Inside that reserve, after the boot image (which must stay below 8 MiB, see boot/shim.ld):
+VMM_AREA_OFF = 9 * MiB           # one private area per VM's VMM (copy of the VMM program) ...
+VMM_AREA = 1 * MiB
+RING_AREA = 64 * 1024            # ... whose last 64 KiB are its console rings, shared with the root task
+CONFIG_DTB_OFF = 8 * MiB         # and between the boot image and the VMM areas: the configuration DTB
+CONFIG_DTB_MAX = 64 * 1024       # (docs/config-dtb.md), loaded there like a guest image
+NOVA_IMG_OFF = CONFIG_DTB_OFF + 512 * 1024   # then the NOVA part, nova.img (docs/boot-params.md),
+NOVA_IMG_MAX = 512 * 1024                    # which the shim copies to nova.load_addr
+
+GDB_PORT_DEFAULT = 1234          # QEMU: TCP port of the gdb UART
+
+
+class ConfigError(Exception):
+    pass
+
+
+def _isint(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def size(v, what):
+    if _isint(v):
+        return v
+    if not isinstance(v, str):
+        raise ConfigError(f"{what}: expected an integer or a string like \"16M\", got {v!r}")
+    m = re.fullmatch(r"\s*(0x[0-9a-fA-F]+|\d+)\s*([KMG]?)i?B?\s*", v)
+    if not m:
+        raise ConfigError(f"{what}: cannot parse size '{v}'")
+    n = int(m.group(1), 0)
+    return n << {"": 0, "K": 10, "M": 20, "G": 30}[m.group(2)]
+
+
+def addr(v, what):
+    if _isint(v):
+        return v
+    raise ConfigError(f"{what}: expected an integer address (e.g. 0x4000_0000), got {v!r}")
+
+
+def integer(v, what):
+    if _isint(v):
+        return v
+    raise ConfigError(f"{what}: expected an integer, got {v!r}")
+
+
+def string(v, what):
+    if isinstance(v, str):
+        return v
+    raise ConfigError(f"{what}: expected a string, got {v!r}")
+
+
+def boolean(v, what):
+    if isinstance(v, bool):
+        return v
+    raise ConfigError(f"{what}: expected true or false, got {v!r}")
+
+
+def table(d, key, where, required=False):
+    """Sub-table d[key] (empty if absent and optional)."""
+    name = f"{where}.{key}" if where else key
+    if key not in d:
+        if required:
+            raise ConfigError(f"missing required table [{name}]")
+        return {}
+    if not isinstance(d[key], dict):
+        raise ConfigError(f"'{name}' must be a table")
+    return d[key]
+
+
+def need(d, key, where):
+    if key not in d:
+        raise ConfigError(f"missing required key '{where}.{key}'")
+    return d[key]
+
+
+def known(d, where, keys):
+    """Reject misspelled / unknown keys instead of silently using defaults."""
+    for k in d:
+        if k not in keys:
+            name = f"{where}.{k}" if where else k
+            raise ConfigError(f"unknown key '{name}' (expected one of: {', '.join(keys)})")
+
+
+def overlap(a, asz, b, bsz):
+    return a < b + bsz and b < a + asz
+
+
+# Where guest images built outside Mobius live (the guest project, docs/guest-split-plan.md): the
+# environment's MOBIUS_GUESTS, else a mobius-guests checkout next to this repository.
+GUESTS_DEFAULT = os.path.join(os.path.dirname(REPO_ROOT), "mobius-guests")
+
+
+def expand_path(text, where):
+    """A file path from the TOML: $VAR / ${VAR} from the environment, then ~. MOBIUS_GUESTS has a
+    default (GUESTS_DEFAULT); any other unset variable is an error rather than an empty string."""
+    def var(m):
+        name = m.group(1) or m.group(2)
+        val = os.environ.get(name)
+        if val is None and name == "MOBIUS_GUESTS":
+            val = GUESTS_DEFAULT
+        if val is None:
+            raise ConfigError(f"{where} = \"{text}\": environment variable ${name} is not set")
+        return val
+    return os.path.expanduser(re.sub(r"\$(?:\{(\w+)\}|(\w+))", var, text))
+
+
+def load_vm(vm, where, idx, image_default, guest_uart_default):
+    """Parse one [[vm]] entry."""
+    # Keys of guests built here, before the guests moved to mobius-guests (docs/guest-split-plan.md)
+    for k, what in (("app", "an in-tree application"), ("freertos", "FreeRTOS tick / heap settings")):
+        if k in vm:
+            raise ConfigError(f"{where}.{k} ({what}) is gone: guests are built in mobius-guests "
+                              f"(github.com/JohnLeClair/mobius-guests, make guests), with their own settings; "
+                              f"give the VM image = \"$MOBIUS_GUESTS/.../<app>.img\" instead")
+    known(vm, where, ("name", "cpu", "priority", "budget_ms", "os", "image", "image_addr", "image_size", "memory",
+                      "console", "linux", "vsock"))
+    v = {}
+    v["name"] = string(need(vm, "name", where), f"{where}.name")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,23}", v["name"]):
+        raise ConfigError(f"{where}.name must be 1-23 chars of [A-Za-z0-9_.-]")
+    v["cpu"] = integer(need(vm, "cpu", where), f"{where}.cpu")
+    v["prio"] = integer(vm.get("priority", 64), f"{where}.priority")
+    v["budget"] = integer(vm.get("budget_ms", 10), f"{where}.budget_ms")
+    v["os"] = string(vm.get("os", "freertos"), f"{where}.os")
+    # The guest image, built outside Mobius (mobius-guests). A Linux VM may instead name a kernel and an
+    # initramfs ([vm.linux]), which Mobius packs with the VM's device tree. os says whether the vUART is
+    # the VM's console ("standalone") and which device rules apply.
+    v["image"] = expand_path(string(vm.get("image", ""), f"{where}.image"), f"{where}.image")
+    if v["os"] not in ("freertos", "standalone", "linux"):
+        raise ConfigError(f"{where}.os must be \"freertos\", \"standalone\" (Vitis standalone BSP, bare metal) "
+                          "or \"linux\"")
+    if v["image"] and "linux" in vm:
+        raise ConfigError(f"{where}: [vm.linux] builds a Linux image here, but {where}.image gives a prebuilt one; "
+                          "use one or the other")
+    if not v["image"] and v["os"] != "linux":
+        raise ConfigError(f"{where}.image is required: the guest image of this {v['os']} VM, built in mobius-guests "
+                          f"(make guests), e.g. image = \"$MOBIUS_GUESTS/freertos/build/vplat-gicv2-16M/app.img\"")
+    v["image_addr"] = addr(vm.get("image_addr", image_default), f"{where}.image_addr")
+
+    mem = table(vm, "memory", where, required=True)
+    known(mem, f"{where}.memory", ("phys_base", "size", "guest_base"))
+    v["phys"] = addr(need(mem, "phys_base", f"{where}.memory"), f"{where}.memory.phys_base")
+    v["size"] = size(need(mem, "size", f"{where}.memory"), f"{where}.memory.size")
+    # The host-physical area <vm>.img is loaded into: by default as large as the VM's RAM; a smaller
+    # image_size (a Linux image is ~30 MB, its VM may have 1 GiB) leaves the rest for VM RAM.
+    v["image_size"] = size(vm.get("image_size", v["size"]), f"{where}.image_size")
+    v["gpa"] = addr(mem.get("guest_base", v["phys"]), f"{where}.memory.guest_base")
+
+    con = table(vm, "console", where, required=True)
+    known(con, f"{where}.console", ("guest_addr", "backend", "prefix", "virtio_addr", "virtio_irq"))
+    v["con_gpa"] = addr(con.get("guest_addr", guest_uart_default), f"{where}.console.guest_addr")
+    v["con_backend"] = string(con.get("backend", "uart0"), f"{where}.console.backend")
+    v["con_prefix"] = boolean(con.get("prefix", True), f"{where}.console.prefix")
+    v["virtio_gpa"] = addr(con.get("virtio_addr", 0xA0000000), f"{where}.console.virtio_addr")
+    v["virtio_irq"] = integer(con.get("virtio_irq", 80), f"{where}.console.virtio_irq")
+
+    # Virtual sockets (docs/vsock-plan.md): a virtio-vsock device with this CID. peers: the VMs it may
+    # talk to (None: every VM with [vm.vsock]); checked and turned into a mask in validate().
+    vs = table(vm, "vsock", where)
+    known(vs, f"{where}.vsock", ("cid", "peers"))
+    v["vsock_cid"] = integer(need(vs, "cid", f"{where}.vsock"), f"{where}.vsock.cid") if vs else 0
+    peers = vs.get("peers") if vs else None
+    if peers is not None and (not isinstance(peers, list) or not all(isinstance(x, str) for x in peers)):
+        raise ConfigError(f"{where}.vsock.peers must be a list of VM names, e.g. [\"linux0\"]")
+    v["vsock_peer_names"] = peers
+    v["vsock_peers"] = 0
+
+    lnx = table(vm, "linux", where, required=v["os"] == "linux" and not v["image"])
+    if lnx and v["os"] != "linux":
+        raise ConfigError(f"{where}.linux only applies to os = \"linux\"")
+    if "busybox" in lnx:
+        raise ConfigError(f"{where}.linux.busybox is gone: the initramfs is built in mobius-guests (make guests "
+                          f"BUSYBOX=...); give initramfs = \"$MOBIUS_GUESTS/linux/build/initramfs.cpio.gz\" instead")
+    known(lnx, f"{where}.linux", ("kernel", "initramfs", "bootargs"))
+    v["kernel"] = expand_path(string(lnx.get("kernel", ""), f"{where}.linux.kernel"), f"{where}.linux.kernel")
+    v["initramfs"] = expand_path(string(lnx.get("initramfs", ""), f"{where}.linux.initramfs"), f"{where}.linux.initramfs")
+    v["bootargs"] = string(lnx.get("bootargs", ""), f"{where}.linux.bootargs")
+    if v["os"] == "linux" and not v["kernel"] and not v["image"]:
+        raise ConfigError(f"{where}.linux.kernel: the path of the kernel Image is required")
+    v["where"] = f"vm '{v['name']}'"
+    return v
+
+
+# ID registers a board may give guests ([cpu.id_regs]): name -> (op0, op1, CRn, CRm, op2)
+ID_REGS = {
+    "ID_AA64PFR0_EL1": (3, 0, 0, 4, 0), "ID_AA64PFR1_EL1": (3, 0, 0, 4, 1),
+    "ID_AA64DFR0_EL1": (3, 0, 0, 5, 0), "ID_AA64DFR1_EL1": (3, 0, 0, 5, 1),
+    "ID_AA64AFR0_EL1": (3, 0, 0, 5, 4), "ID_AA64AFR1_EL1": (3, 0, 0, 5, 5),
+    "ID_AA64ISAR0_EL1": (3, 0, 0, 6, 0), "ID_AA64ISAR1_EL1": (3, 0, 0, 6, 1),
+    "ID_AA64MMFR0_EL1": (3, 0, 0, 7, 0), "ID_AA64MMFR1_EL1": (3, 0, 0, 7, 1),
+    "ID_AA64MMFR2_EL1": (3, 0, 0, 7, 2),
+}
+
+
+LINUX_MIN_RAM = 64 * MiB
+
+
+def linux_dts(c, v):
+    """Device tree source of a Linux VM: what the VMM emulates for it. The
+    initramfs range in /chosen is filled in by tools/mklinuximg.py (@INITRD@)."""
+    def cells(x):
+        return f"{x >> 32:#x} {x & 0xffffffff:#x}"
+    spi = v["virtio_irq"] - 32
+    vsock_node = ""
+    if v["vsock_cid"]:
+        vp = VPLAT[c["bd"]["gic"]]
+        vsock_node = f"""
+	virtio_vsock: virtio_mmio@{vp['vsock']:x} {{   /* virtio-vsock: AF_VSOCK sockets, this VM is CID {v['vsock_cid']} */
+		compatible = "virtio,mmio";
+		reg = <{cells(vp['vsock'])} 0x0 0x1000>;
+		interrupts = <0 {vp['vsock_irq'] - 32} 4>;
+		dma-coherent;
+	}};
+"""
+    bootargs = f"console=hvc0 earlycon=cdns,{v['con_gpa']:#x} rdinit=/init"
+    if v["bootargs"]:
+        bootargs += " " + v["bootargs"]
+    return f"""// Generated by tools/novacfg.py - do not edit
+// The machine a Mobius Linux VM sees: what its VMM emulates or maps.
+/dts-v1/;
+
+/ {{
+	compatible = "mobius,vm";
+	model = "Mobius VM {v['name']} ({c['board']})";
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&gic>;
+
+	chosen {{
+		bootargs = "{bootargs}";
+		/* @INITRD@ */
+	}};
+
+	memory@{v['gpa']:x} {{
+		device_type = "memory";
+		reg = <{cells(v['gpa'])} {cells(v['size'])}>;
+	}};
+
+	cpus {{
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@{v['cpu']} {{                       /* vMPIDR = the host core's MPIDR */
+			device_type = "cpu";
+			compatible = "arm,{c['bd']['cpu']}";
+			reg = <{v['cpu']:#x}>;
+			enable-method = "psci";
+		}};
+	}};
+
+	psci {{                                 /* vmm/psci.c */
+		compatible = "arm,psci-1.0", "arm,psci-0.2";
+		method = "hvc";
+	}};
+
+	timer {{                                /* the guest uses the virtual timer (PPI 11 = INTID 27) */
+		compatible = "arm,armv8-timer";
+		interrupts = <1 13 0xf08>, <1 14 0xf08>, <1 11 0xf08>, <1 10 0xf08>;
+	}};
+
+	gic: interrupt-controller@{GUEST_GICD:x} {{   /* emulated distributor, the core's GICV as CPU interface */
+		compatible = "arm,gic-400";
+		#interrupt-cells = <3>;
+		#address-cells = <0>;
+		interrupt-controller;
+		reg = <{cells(GUEST_GICD)} 0x0 0x1000>, <{cells(GUEST_GICC)} 0x0 0x2000>;
+	}};
+
+	virtio_console: virtio_mmio@{v['virtio_gpa']:x} {{   /* port 0 log -> hvc0, port 1 shell -> hvc1 */
+		compatible = "virtio,mmio";
+		reg = <{cells(v['virtio_gpa'])} 0x0 0x1000>;
+		interrupts = <0 {spi} 4>;
+		dma-coherent;                   /* the VMM maps the guest's RAM cacheable */
+	}};
+{vsock_node}}};
+"""
+
+
+def sysreg_enc(op0, op1, crn, crm, op2):
+    """The VMM's key for a system register (vmm/sysreg.h SYSREG())"""
+    return op0 << 14 | op1 << 11 | crn << 7 | crm << 3 | op2
+
+
+def boards():
+    """Board folders: board/<name>/board.toml"""
+    if not os.path.isdir(BOARD_ROOT):
+        return []
+    return sorted(d for d in os.listdir(BOARD_ROOT) if os.path.isfile(os.path.join(BOARD_ROOT, d, "board.toml")))
+
+
+def merge(base, over):
+    """base with over on top: tables merge key by key, any other value of over replaces base's"""
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def load_soc(name, w):
+    """Read soc/<name>/soc.toml"""
+    p = os.path.join(SOC_ROOT, name, "soc.toml")
+    if not os.path.isfile(p):
+        avail = sorted(d for d in os.listdir(SOC_ROOT) if os.path.isfile(os.path.join(SOC_ROOT, d, "soc.toml"))) \
+            if os.path.isdir(SOC_ROOT) else []
+        raise ConfigError(f"{w}: board.soc '{name}': no soc/{name}/soc.toml (available: {', '.join(avail) or 'none'})")
+    with open(p, "rb") as f:
+        st = tomllib.load(f)
+    known(st, f"soc/{name}/soc.toml", ("soc", "gic", "uart", "cpu"))
+    return st
+
+
+def load_board(name):
+    """Read board/<name>/board.toml (name may also be one of a board's aliases) and its SoC's soc.toml."""
+    global GUEST_GICD, GUEST_GICC
+    found = None
+    for d in boards():
+        with open(os.path.join(BOARD_ROOT, d, "board.toml"), "rb") as f:
+            bt = tomllib.load(f)
+        if d == name or name in table(bt, "board", "").get("aliases", []):
+            found = d, bt
+            break
+    if not found:
+        raise ConfigError(f"platform.board '{name}' not supported: no board/{name}/board.toml "
+                          f"(available: {', '.join(boards()) or 'none'})")
+    d, bt = found
+    w = f"board/{d}/board.toml"
+    try:
+        known(bt, w, ("board", "gic", "uart", "qemu", "cpu"))
+        b = table(bt, "board", w, required=True)
+        known(b, f"{w} [board]", ("description", "soc", "nova_board", "aliases", "cpus", "cpu", "ram"))
+        soc = string(need(b, "soc", w), f"{w} board.soc")
+        st = load_soc(soc, w)
+        sw = f"soc/{soc}/soc.toml"
+        s = table(st, "soc", sw, required=True)
+        known(s, f"{sw} [soc]", ("description", "cpus", "cpu", "gic", "standalone", "uart_driver"))
+        # The board's tables on top of the SoC's: e.g. a board adds qemu_serial to a SoC UART
+        hw = merge({k: st[k] for k in ("gic", "uart", "cpu") if k in st},
+                   {k: bt[k] for k in ("gic", "uart", "cpu") if k in bt})
+        w = f"{w} + {sw}"
+        gen = string(s.get("gic", "gicv2"), f"{sw} soc.gic")
+        if gen not in VPLAT:
+            raise ConfigError(f"soc.gic '{gen}': no virtual platform for it yet "
+                              f"(supported: {', '.join(VPLAT)}; a GICv3 SoC needs a virtual GICv3, docs/rpi4-study.md)")
+        g = table(hw, "gic", w, required=True)
+        known(g, f"{w} [gic]", ("gicv_page0", "gicv_page1"))
+        bd = {"dir": d, "soc": soc, "description": string(b.get("description", d), f"{w} board.description"),
+              "soc_description": string(s.get("description", soc), f"{sw} soc.description"),
+              "nova_board": string(need(b, "nova_board", w), f"{w} board.nova_board"),
+              "cpus": integer(b.get("cpus", need(s, "cpus", sw)), f"{w} cpus"),
+              "cpu": string(b.get("cpu", need(s, "cpu", sw)), f"{w} cpu"),
+              "gic": gen,
+              "standalone": boolean(s.get("standalone", False), f"{sw} soc.standalone"),
+              "uart_driver": string(need(s, "uart_driver", sw), f"{sw} soc.uart_driver"),
+              "ram": b.get("ram", []),
+              "gicv0": addr(need(g, "gicv_page0", w), f"{w} gic.gicv_page0"),
+              "gicv1": addr(need(g, "gicv_page1", w), f"{w} gic.gicv_page1"),
+              "guest_uart": VPLAT[gen]["uart"]}
+        # In the Mobius sources the driver must exist; the SDK has prebuilt binaries instead
+        if os.path.isdir(os.path.join(REPO_ROOT, "drivers")) and \
+                not os.path.isdir(os.path.join(REPO_ROOT, "drivers", "uart", bd["uart_driver"])):
+            raise ConfigError(f"{sw}: soc.uart_driver '{bd['uart_driver']}': there is no drivers/uart/{bd['uart_driver']}/")
+        if not re.fullmatch(r"[a-z0-9.+-]+", bd["cpu"]):
+            raise ConfigError(f"{w}: cpu '{bd['cpu']}' is not a CPU name like cortex-a53")
+        GUEST_GICD = VPLAT[gen]["gicd"]
+        GUEST_GICC = VPLAT[gen]["gicc"]
+        UARTS.clear()
+        for un, u in table(hw, "uart", w, required=True).items():
+            known(u, f"{w} [uart.{un}]", ("phys", "intid", "qemu_serial"))
+            UARTS[un] = {"phys": addr(need(u, "phys", w), f"{w} uart.{un}.phys"),
+                         "intid": integer(need(u, "intid", w), f"{w} uart.{un}.intid"),
+                         "qemu_serial": integer(u.get("qemu_serial", -1), f"{w} uart.{un}.qemu_serial")}
+        cpu = table(hw, "cpu", w)
+        known(cpu, f"{w} [cpu]", ("id_regs",))
+        bd["id_regs"] = []
+        for rn, rv in table(cpu, "id_regs", f"{w} [cpu]").items():
+            if rn not in ID_REGS:
+                raise ConfigError(f"{w} cpu.id_regs: unknown register {rn} (known: {', '.join(ID_REGS)})")
+            bd["id_regs"].append((rn, integer(rv, f"{w} cpu.id_regs.{rn}")))
+        q = table(bt, "qemu", w)
+        known(q, f"{w} [qemu]", ("machine", "memory"))
+        bd["qemu_machine"] = string(q.get("machine", ""), f"{w} qemu.machine")
+        bd["qemu_memory"] = string(q.get("memory", "1G"), f"{w} qemu.memory")
+    except ConfigError as e:
+        raise ConfigError(f"board '{d}': {e}")
+    return bd
+
+
+def load(path):
+    with open(path, "rb") as f:
+        cfg = tomllib.load(f)
+
+    known(cfg, "", ("platform", "nova", "boot", "vmm", "debug", "vm"))
+    plat = table(cfg, "platform", "", required=True)
+    nova = table(cfg, "nova", "")
+    boot = table(cfg, "boot", "")
+    vmm = table(cfg, "vmm", "")
+    dbg = table(cfg, "debug", "")
+    known(plat, "platform", ("board", "cpus", "ram"))
+    known(nova, "nova", ("load_addr", "cmdline"))
+    known(boot, "boot", ("image_addr", "guest_addr", "fit_addr", "fit_size"))
+    known(vmm, "vmm", ("console",))
+    known(dbg, "debug", ("gdb", "gdb_vm", "gdb_port"))
+
+    c = {}
+    c["bd"] = load_board(string(need(plat, "board", "platform"), "platform.board"))
+    c["board"] = c["bd"]["dir"]
+    c["cpus"] = integer(plat.get("cpus", c["bd"]["cpus"]), "platform.cpus")
+    banks = plat.get("ram", c["bd"]["ram"])
+    if not isinstance(banks, list) or not banks or not all(isinstance(b, dict) for b in banks):
+        raise ConfigError("platform.ram must be one or more [[platform.ram]] tables with base and size")
+    c["ram"] = []
+    for b in banks:
+        known(b, "platform.ram", ("base", "size"))
+        c["ram"].append((addr(need(b, "base", "platform.ram"), "platform.ram.base"),
+                         size(need(b, "size", "platform.ram"), "platform.ram.size")))
+
+    c["nova_addr"] = addr(nova.get("load_addr", 0x7C000000), "nova.load_addr")
+    c["nova_cmdline"] = string(nova.get("cmdline", ""), "nova.cmdline")
+    c["image_addr"] = addr(boot.get("image_addr", 0x10000000), "boot.image_addr")
+    c["fit_addr"] = addr(boot.get("fit_addr", 0x20000000), "boot.fit_addr")
+    c["fit_size"] = size(boot.get("fit_size", FIT_RESERVE), "boot.fit_size")
+
+    uart_names = " | ".join(UARTS)
+    c["vmm_console"] = string(vmm.get("console", "uart0"), "vmm.console")
+    if c["vmm_console"] not in list(UARTS) + ["none"]:
+        raise ConfigError(f"vmm.console must be {uart_names} | none")
+
+    c["gdb"] = string(dbg.get("gdb", "none"), "debug.gdb")
+    if c["gdb"] not in list(UARTS) + ["none"]:
+        raise ConfigError(f"debug.gdb must be {uart_names} | none")
+    if c["gdb"] != "none" and c["gdb"] == c["vmm_console"]:
+        raise ConfigError(f"debug.gdb: {c['gdb']} is the console UART (vmm.console); give gdb its own UART")
+    c["gdb_vm_name"] = dbg.get("gdb_vm")
+    c["gdb_port"] = integer(dbg.get("gdb_port", GDB_PORT_DEFAULT), "debug.gdb_port")
+
+    # VMs: [[vm]] (one table per VM), or a single [vm] table (older configs)
+    if "vm" not in cfg:
+        raise ConfigError("missing required table [[vm]]")
+    vms = cfg["vm"]
+    single = isinstance(vms, dict)
+    if single:
+        vms = [vms]
+    if not isinstance(vms, list) or not vms or not all(isinstance(v, dict) for v in vms):
+        raise ConfigError("'vm' must be one or more [[vm]] tables")
+    if "guest_addr" in boot and not single:
+        raise ConfigError("boot.guest_addr only applies to a single [vm]; give each [[vm]] its own image_addr")
+    guest_addr = addr(boot.get("guest_addr", 0x11000000), "boot.guest_addr")
+
+    c["vms"] = []
+    next_image = guest_addr
+    for i, vm in enumerate(vms):
+        v = load_vm(vm, "vm" if single else f"vm[{i}]", i, next_image, c["bd"]["guest_uart"])
+        c["vms"].append(v)
+        next_image = (v["image_addr"] + v["image_size"] + 2 * MiB - 1) & ~(2 * MiB - 1)   # default: pack after this one
+
+    c["gdb_vm"] = 0
+    if c["gdb_vm_name"] is not None:
+        names = [v["name"] for v in c["vms"]]
+        if c["gdb_vm_name"] not in names:
+            raise ConfigError(f"debug.gdb_vm '{c['gdb_vm_name']}' is not a VM (VMs: {', '.join(names)})")
+        c["gdb_vm"] = names.index(c["gdb_vm_name"])
+
+    validate(c)
+    return c
+
+
+def check_vplat_header(gen):
+    """include/mobius/vplat_<gen>.h is what guests are built against: it must say what VPLAT says."""
+    path = os.path.join(REPO_ROOT, "include", "mobius", f"vplat_{gen}.h")
+    try:
+        text = open(path).read()
+    except OSError as e:
+        raise ConfigError(f"{path}: {e.strerror} (the virtual platform header for {gen})")
+    defs = {m.group(1): int(m.group(2), 0)
+            for m in re.finditer(r"^#define\s+(\w+)\s+(0x[0-9a-fA-F]+|\d+)\b", text, re.M)}
+    for key, name in VPLAT_HEADER_KEYS.items():
+        if defs.get(name) != VPLAT[gen][key]:
+            raise ConfigError(f"{path}: {name} is {defs.get(name)!r}, but VPLAT['{gen}']['{key}'] in "
+                              f"tools/novacfg.py is {VPLAT[gen][key]:#x}: make them agree")
+
+
+def validate(c):
+    page = 4096
+    vp = VPLAT[c["bd"]["gic"]]
+    check_vplat_header(c["bd"]["gic"])
+    if c["nova_addr"] % NOVA_ALIGN:
+        raise ConfigError("nova.load_addr must be 16 MiB aligned")
+    if c["image_addr"] % (2 * MiB):
+        raise ConfigError("boot.image_addr must be 2 MiB aligned (U-Boot 'booti' moves the image otherwise)")
+    if c["fit_addr"] % (2 * MiB):
+        raise ConfigError("boot.fit_addr must be 2 MiB aligned")
+    if len(c["vms"]) > c["cpus"]:
+        raise ConfigError(f"{len(c['vms'])} VMs but only {c['cpus']} cores (each VM needs its own core)")
+    if VMM_AREA_OFF + len(c["vms"]) * VMM_AREA > IMAGE_RESERVE:
+        raise ConfigError(f"too many VMs for the per-VM VMM areas in the boot image reserve")
+
+    names, cores = {}, {}
+    for v in c["vms"]:
+        w = v["where"]
+        if v["name"] in names:
+            raise ConfigError(f"two VMs are named '{v['name']}'")
+        names[v["name"]] = v
+        if not 0 <= v["cpu"] < c["cpus"]:
+            raise ConfigError(f"{w}: cpu {v['cpu']} out of range (0..{c['cpus'] - 1})")
+        if v["cpu"] in cores:
+            raise ConfigError(f"{w} and vm '{cores[v['cpu']]}' are both on core {v['cpu']}: "
+                              "each VM needs its own core (core sharing is not supported yet)")
+        cores[v["cpu"]] = v["name"]
+        if not 1 <= v["prio"] <= 126:
+            raise ConfigError(f"{w}: priority must be 1..126 (127 is reserved for the root task)")
+        if not 1 <= v["budget"] <= 0xFFFF:
+            raise ConfigError(f"{w}: budget_ms must be 1..65535")
+        if v["os"] == "standalone" and not c["bd"]["standalone"]:
+            raise ConfigError(f"{w}: os = \"standalone\" (a Vitis standalone BSP VM, built for the ZynqMP) needs "
+                              f"a Xilinx SoC; soc '{c['bd']['soc']}' doesn't have one")
+        if v["os"] == "linux" and v["size"] < LINUX_MIN_RAM:
+            raise ConfigError(f"{w}: a Linux VM needs at least {LINUX_MIN_RAM // MiB} MiB of memory.size")
+        if v["image_addr"] % page:
+            raise ConfigError(f"{w}: image_addr must be 4 KiB aligned")
+        if v["image_size"] % page or not 0 < v["image_size"] <= v["size"]:
+            raise ConfigError(f"{w}: image_size must be 4 KiB aligned and at most memory.size "
+                              f"(the image is copied into the VM's RAM)")
+        for k, key in (("phys", "phys_base"), ("gpa", "guest_base"), ("size", "size")):
+            if v[k] % (2 * MiB):
+                raise ConfigError(f"{w}: memory.{key} must be 2 MiB aligned")
+        if v["size"] < 2 * MiB:
+            raise ConfigError(f"{w}: memory.size must be at least 2 MiB")
+        if v["phys"] + v["size"] > 1 << 32 or v["gpa"] + v["size"] > 1 << 32:
+            raise ConfigError(f"{w}: guest RAM must lie below 4 GiB (guest page tables cover a 32-bit space)")
+        if v["con_gpa"] % page:
+            raise ConfigError(f"{w}: console.guest_addr must be 4 KiB aligned")
+        if v["con_backend"] not in UARTS:
+            raise ConfigError(f"{w}: console.backend must be one of the board's UARTs: {' | '.join(UARTS)}")
+        if c["vmm_console"] != "none" and v["con_backend"] != c["vmm_console"]:
+            raise ConfigError(f"{w}: console.backend is {v['con_backend']}, but all VMs share the serialized "
+                              f"console on vmm.console ({c['vmm_console']}); per-VM UARTs are not supported yet")
+
+        if v["virtio_gpa"] % page:
+            raise ConfigError(f"{w}: console.virtio_addr must be 4 KiB aligned")
+        if not 32 <= v["virtio_irq"] < 96 or v["virtio_irq"] == 27:
+            raise ConfigError(f"{w}: console.virtio_irq must be an SPI INTID 32..95")
+
+        # A FreeRTOS image is built against the virtual platform header: its devices are where that says
+        if v["os"] == "freertos":
+            for key, val, what in (("uart", v["con_gpa"], "console.guest_addr"),
+                                   ("virtio", v["virtio_gpa"], "console.virtio_addr"),
+                                   ("virtio_irq", v["virtio_irq"], "console.virtio_irq")):
+                if val != vp[key]:
+                    raise ConfigError(f"{w}: {what} = {val:#x}, but FreeRTOS guests are built for the virtual "
+                                      f"platform's {vp[key]:#x} (include/mobius/vplat_{c['bd']['gic']}.h): "
+                                      f"leave it out or set it to that")
+
+        # Guest-physical layout: RAM must not collide with emulated devices
+        gdev = [("virtual UART", v["con_gpa"], page), ("virtio-console", v["virtio_gpa"], page),
+                ("vGICD", GUEST_GICD, 0x10000), ("vGICC", GUEST_GICC, 0x2000)]
+        if v["vsock_cid"]:
+            gdev.append(("virtio-vsock", vp["vsock"], page))
+            if v["virtio_gpa"] == vp["vsock"]:
+                raise ConfigError(f"{w}: console.virtio_addr is the virtio-vsock device's page {vp['vsock']:#x}")
+        for name, base, sz in gdev:
+            if overlap(base, sz, v["gpa"], v["size"]):
+                raise ConfigError(f"{w}: guest RAM overlaps the guest {name} at {base:#x}")
+        if overlap(v["con_gpa"], page, GUEST_GICD, 0x20000):
+            raise ConfigError(f"{w}: console.guest_addr collides with the guest GIC")
+        if overlap(v["virtio_gpa"], page, GUEST_GICD, 0x20000) or v["virtio_gpa"] == v["con_gpa"]:
+            raise ConfigError(f"{w}: console.virtio_addr collides with the virtual UART or the guest GIC")
+
+    # Virtual sockets: unique CIDs; a link exists if both ends allow it (no peers list = every vsock VM)
+    vsock_vms = [v for v in c["vms"] if v["vsock_cid"]]
+    by_name, cids = {v["name"]: v for v in vsock_vms}, {}
+    for v in vsock_vms:
+        w = v["where"]
+        if not 3 <= v["vsock_cid"] <= 0xFFFF_FFFE:
+            raise ConfigError(f"{w}: vsock.cid must be 3..0xfffffffe (0-2 are reserved by the virtio spec)")
+        if v["vsock_cid"] in cids:
+            raise ConfigError(f"{w} and vm '{cids[v['vsock_cid']]}' both have vsock.cid {v['vsock_cid']}")
+        cids[v["vsock_cid"]] = v["name"]
+        for n in v["vsock_peer_names"] or []:
+            if n not in by_name:
+                raise ConfigError(f"{w}: vsock.peers names '{n}', which is not a VM with [vm.vsock]")
+            if n == v["name"]:
+                raise ConfigError(f"{w}: vsock.peers lists the VM itself")
+
+    def allows(a, b):
+        return a["vsock_peer_names"] is None or b["name"] in a["vsock_peer_names"]
+
+    for i, a in enumerate(c["vms"]):
+        for j, b in enumerate(c["vms"]):
+            if i != j and a["vsock_cid"] and b["vsock_cid"] and allows(a, b) and allows(b, a):
+                a["vsock_peers"] |= 1 << j
+
+    # Host-physical layout: nothing may overlap, everything inside RAM
+    def in_ram(base, sz):
+        return any(b <= base and base + sz <= b + s for b, s in c["ram"])
+
+    regions = [
+        ("NOVA (nova.load_addr + 64 MiB)", c["nova_addr"], NOVA_SPAN),
+        ("boot image (boot.image_addr + 16 MiB reserve)", c["image_addr"], IMAGE_RESERVE),
+        ("FIT image staging area (boot.fit_addr + boot.fit_size)", c["fit_addr"], c["fit_size"]),
+    ]
+    for v in c["vms"]:
+        regions.append((f"{v['where']} RAM (memory.phys_base + size)", v["phys"], v["size"]))
+        regions.append((f"{v['where']} image area (image_addr + image_size)", v["image_addr"], v["image_size"]))
+    for name, base, sz in regions:
+        if not in_ram(base, sz):
+            raise ConfigError(f"{name} [{base:#x}-{base + sz:#x}) is not inside platform.ram")
+    for i in range(len(regions)):
+        for j in range(i + 1, len(regions)):
+            a, b = regions[i], regions[j]
+            if overlap(a[1], a[2], b[1], b[2]):
+                raise ConfigError(f"{a[0]} overlaps {b[0]}")
+
+
+def emit(c, out):
+    os.makedirs(out, exist_ok=True)
+    hdr = "/* Generated by tools/novacfg.py - do not edit */\n#pragma once\n\n"
+
+    def w(name, text):
+        p = os.path.join(out, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        old = open(p).read() if os.path.exists(p) else None
+        if old != text:                      # keep timestamps stable for make
+            with open(p, "w") as f:
+                f.write(text)
+
+    def wbin(name, data):
+        p = os.path.join(out, name)
+        old = open(p, "rb").read() if os.path.exists(p) else None
+        if old != data:
+            with open(p, "wb") as f:
+                f.write(data)
+
+    # The VMM: only what is the same for every configuration of this board. Everything
+    # else comes from the configuration DTB at boot (docs/config-dtb.md, config_dts).
+    board_con = next(iter(UARTS.values()))["phys"]
+    vmm = hdr + f"""#define CFG_BOARD_NAME          "{c['board']}"
+#define CFG_BOARD_CONSOLE_PHYS  {board_con:#x}UL   /* the board's first UART: errors before the DTB is read */
+#define CFG_VM_GICD_GPA         {GUEST_GICD:#x}UL
+#define CFG_VM_GICC_GPA         {GUEST_GICC:#x}UL
+#define CFG_VM_VSOCK_GPA        {VPLAT[c['bd']['gic']]['vsock']:#x}UL   /* virtio-vsock (docs/vsock-plan.md) */
+#define CFG_VM_VSOCK_INTID      {VPLAT[c['bd']['gic']]['vsock_irq']}
+"""
+    w("vmm_config.h", vmm)
+    w("config.dts", config_dts(c, c["src"]))
+
+    for v in c["vms"]:
+        w(os.path.join(v["name"], "guest_config.h"), hdr + f"""#define CFG_VM_NAME             "{v['name']}"
+#define CFG_VM_CPU              {v['cpu']}
+#define CFG_RAM_BASE            {v['gpa']:#x}
+#define CFG_RAM_SIZE            {v['size']:#x}
+#define CFG_IMAGE_MAX           {v['image_size']:#x}       /* the largest <vm>.img (header included) this VM takes */
+#define CFG_RAM_PHYS            {v['phys']:#x}
+#define CFG_UART_BASE           {v['con_gpa']:#x}
+#define CFG_CONSOLE_BACKEND     "{v['con_backend']}"
+#define CFG_GICD_BASE           {GUEST_GICD:#x}
+#define CFG_GICC_BASE           {GUEST_GICC:#x}
+#define CFG_VIRTIO_BASE         {v['virtio_gpa']:#x}
+#define CFG_VIRTIO_IRQ          {v['virtio_irq']}
+""")
+
+    for v in c["vms"]:
+        if v["os"] == "linux":
+            w(os.path.join(v["name"], "linux.dts"), linux_dts(c, v))
+
+    cmd = c["nova_cmdline"].replace('"', "")
+    # QEMU -serial arguments in the board's UART order: console on stdio, gdb on a TCP port
+    nser = max([u["qemu_serial"] for u in UARTS.values()] + [-1]) + 1
+    ser = ["null"] * nser
+    for name, u in UARTS.items():
+        if u["qemu_serial"] < 0:
+            continue
+        if name == c["vmm_console"]:
+            ser[u["qemu_serial"]] = "mon:stdio"
+        elif name == c["gdb"]:
+            ser[u["qemu_serial"]] = "tcp::$(GDB_PORT),server,nowait"
+    mk = f"""# Generated by tools/novacfg.py - do not edit
+BOARD_NAME      := {c['board']}
+SOC             := {c['bd']['soc']}
+CPU             := {c['bd']['cpu']}
+UART_DRIVER     := {c['bd']['uart_driver']}
+BOARD           := {c['bd']['nova_board']}
+GDB_UART        := {c['gdb']}
+GDB_PORT        ?= {c['gdb_port']}
+QEMU_MACHINE    := {c['bd']['qemu_machine']}
+QEMU_MEMORY     := {c['bd']['qemu_memory']}
+QEMU_SERIAL      = {' '.join('-serial ' + x for x in ser)}
+NOVA_PHYS       := {c['nova_addr']:#x}
+BOOT_IMAGE_PHYS := {c['image_addr']:#x}
+FIT_ADDR        := {c['fit_addr']:#x}
+CONFIG_DTB_ADDR := {c['image_addr'] + CONFIG_DTB_OFF:#x}
+CONFIG_DTB_MAX  := {CONFIG_DTB_MAX:#x}
+NOVA_IMG_ADDR   := {c['image_addr'] + NOVA_IMG_OFF:#x}
+FIT_SIZE        := {c['fit_size']:#x}
+NOVA_CMDLINE    := {cmd}
+QEMU_SMP        := {c['cpus']}
+VMM_CONSOLE     := {c['vmm_console']}
+VMS             := {' '.join(v['name'] for v in c['vms'])}
+"""
+    for v in c["vms"]:
+        mk += (f"VM_{v['name']}_IMAGE_ADDR := {v['image_addr']:#x}\n"
+               f"VM_{v['name']}_OS := {v['os']}\nVM_{v['name']}_RAM_GPA := {v['gpa']:#x}\n"
+               f"VM_{v['name']}_RAM_SIZE := {v['size']:#x}\n")
+        if v["image"]:
+            mk += f"VM_{v['name']}_IMAGE := {v['image']}\n"
+        elif v["os"] == "linux":
+            mk += f"VM_{v['name']}_KERNEL := {v['kernel']}\nVM_{v['name']}_INITRAMFS := {v['initramfs']}\n"
+    w("config.mk", mk)
+
+    # Boot shim: built once per board. It only needs the board's first UART at build time;
+    # everything for this configuration is in the boot parameter block (boot_params.bin).
+    board_con = next(iter(UARTS.values()))["phys"]
+    w("boot_config.h", hdr + f"""#define CFG_BOARD_CONSOLE_PHYS  {board_con:#x}   /* shim messages if the boot parameters name no UART */
+""")
+    wbin("boot_params.bin", boot_params(c))
+
+
+def config_dts(c, src):
+    """The configuration DTB's source (docs/config-dtb.md): what the root task reads at boot"""
+    def u64(*xs):
+        return "/bits/ 64 <" + " ".join(f"{x:#x}" for x in xs) + ">"
+
+    def dt_name(n):
+        return n.lower().replace("_", "-")
+
+    names = [v["name"] for v in c["vms"]]
+    t = ("/dts-v1/;\n"
+         f"/* Generated by tools/novacfg.py from {os.path.basename(src)} - do not edit.\n"
+         " * The Mobius configuration DTB: docs/config-dtb.md. */\n"
+         "/ {\n"
+         '\tcompatible = "mobius,config-v1";\n'
+         f'\tmobius,board = "{c["board"]}";\n\n'
+         "\tuarts {\n")
+    for name, u in UARTS.items():
+        t += f"\t\t{name} {{\n\t\t\taddr = {u64(u['phys'])};\n\t\t\tintid = <{u['intid']}>;\n\t\t}};\n"
+    t += "\t};\n\n"
+    if c["vmm_console"] in UARTS:
+        t += f'\tconsole {{\n\t\tuart = "{c["vmm_console"]}";\n\t}};\n\n'
+    if c["gdb"] in UARTS:
+        t += (f'\tgdb {{\n\t\tuart = "{c["gdb"]}";\n'
+              f'\t\tvm = "{names[c["gdb_vm"]]}";\n\t}};\n\n')
+    t += f"\tgic {{\n\t\tgicv = {u64(c['bd']['gicv0'], c['bd']['gicv1'])};   /* GICV page 0, page 1 */\n\t}};\n\n"
+    t += "\tcpu-id-regs {\n"
+    for n, v in c["bd"]["id_regs"]:
+        t += f"\t\t{dt_name(n)} = {u64(v)};\n"
+    t += "\t};\n\n\tvms {\n"
+    for i, v in enumerate(c["vms"]):
+        peers = [names[j] for j in range(len(names)) if v["vsock_peers"] >> j & 1]
+        t += (f"\t\tvm{i} {{\n"
+              f'\t\t\tvm-name = "{v["name"]}";\n'
+              f'\t\t\tos = "{v["os"]}";\n'
+              f"\t\t\tcpu = <{v['cpu']}>;\n"
+              f"\t\t\tpriority = <{v['prio']}>;\n"
+              f"\t\t\tbudget-ms = <{v['budget']}>;\n"
+              f"\t\t\tram = {u64(v['phys'], v['size'])};   /* host-physical base, size */\n"
+              f"\t\t\tram-gpa = {u64(v['gpa'])};\n"
+              f"\t\t\timage = {u64(v['image_addr'], v['image_size'])};   /* where the loader puts it, max size */\n"
+              f"\t\t\tvmm = {u64(c['image_addr'] + VMM_AREA_OFF + i * VMM_AREA, VMM_AREA - RING_AREA)};\n"
+              f"\t\t\trings = {u64(c['image_addr'] + VMM_AREA_OFF + (i + 1) * VMM_AREA - RING_AREA, RING_AREA)};\n"
+              f'\t\t\tconsole = "{v["con_backend"]}";\n'
+              f"\t\t\tconsole-gpa = {u64(v['con_gpa'])};\n"
+              + ("\t\t\tconsole-prefix;\n" if v["con_prefix"] else "")
+              + f"\t\t\tvirtio = {u64(v['virtio_gpa'])};\n"
+              f"\t\t\tvirtio-irq = <{v['virtio_irq']}>;\n")
+        if v["vsock_cid"]:
+            t += f"\t\t\tvsock-cid = <{v['vsock_cid']}>;\n"
+            if peers:
+                t += "\t\t\tvsock-peers = " + ", ".join(f'"{p}"' for p in peers) + ";\n"
+        t += "\t\t};\n"
+    t += "\t};\n};\n"
+    return t
+
+
+BOOT_PARAMS_MAGIC = 0x5250544F4F42424D       # "MBBOOTPR" (include/mobius/boot_params.h)
+BOOT_PARAMS_SIZE = 0x400
+BOOT_MAX_IMAGES = 8
+BOOT_CMDLINE_MAX = 256
+
+
+def boot_params(c):
+    """The boot parameter block for this configuration (docs/boot-params.md)"""
+    if len(c["vms"]) > BOOT_MAX_IMAGES:
+        raise ConfigError(f"at most {BOOT_MAX_IMAGES} VMs")
+    cmd = c["nova_cmdline"].encode()
+    if len(cmd) >= BOOT_CMDLINE_MAX:
+        raise ConfigError(f"nova.cmdline is longer than {BOOT_CMDLINE_MAX - 1} characters")
+    early = UARTS[c["vmm_console"]]["phys"] if c["vmm_console"] in UARTS else 0
+    images = b"".join(struct.pack("<QQ32s", v["image_addr"], v["image_size"], v["name"].encode()[:31])
+                      for v in c["vms"])
+    images += bytes(48 * (BOOT_MAX_IMAGES - len(c["vms"])))
+    body = struct.pack("<QQII", c["nova_addr"], early, len(c["vms"]), 0) + images + cmd.ljust(BOOT_CMDLINE_MAX, bytes(1))
+    used = 16 + len(body)
+    block = struct.pack("<QII", BOOT_PARAMS_MAGIC, 1, used) + body
+    return block.ljust(BOOT_PARAMS_SIZE, bytes(1))
+
+
+def summary(c):
+    print(f"novacfg: board={c['board']} ({c['bd']['description']})  soc={c['bd']['soc']} ({c['bd']['cpu']}, "
+          f"{c['bd']['gic']})  NOVA@{c['nova_addr']:#x}  image@{c['image_addr']:#x}  VMs: {len(c['vms'])}")
+    for v in c["vms"]:
+        what = f"{v['os']} image {v['image']}" if v["image"] else f"linux kernel {v['kernel']}"
+        print(f"novacfg: VM '{v['name']}': core {v['cpu']}, prio {v['prio']}, {what}, "
+              f"RAM {v['size'] // MiB} MiB phys {v['phys']:#x} -> guest {v['gpa']:#x}, image@{v['image_addr']:#x}, "
+              f"console {v['con_backend']} (vUART @ {v['con_gpa']:#x})" +
+              (f", vsock CID {v['vsock_cid']}" if v["vsock_cid"] else ""))
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    try:
+        c = load(sys.argv[1])
+        c["src"] = sys.argv[1]
+    except (ConfigError, tomllib.TOMLDecodeError, OSError) as e:
+        sys.exit(f"novacfg: {sys.argv[1]}: {e}")
+    emit(c, sys.argv[2])
+    summary(c)
+
+
+if __name__ == "__main__":
+    main()

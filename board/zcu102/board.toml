@@ -1,0 +1,31 @@
+# -----------------------------------------------------------------------------
+# Xilinx ZCU102 evaluation board: Zynq UltraScale+ MPSoC (XCZU9EG).
+#
+# Board data for tools/novacfg.py (selected by platform.board = "zcu102").
+# What every ZynqMP board shares (cores, GIC, UARTs, ID registers, the UART
+# driver) is in soc/zynqmp/; this file adds what is particular to the ZCU102:
+# NOVA's board name, its RAM, the UARTs it brings out and their QEMU order,
+# and the QEMU machine. Its boot medium rules are in board.mk. Any SoC value
+# can be overridden here. See board/README.md.
+# -----------------------------------------------------------------------------
+
+[board]
+description = "Xilinx ZCU102 (Zynq UltraScale+ MPSoC, 4x Cortex-A53)"
+soc         = "zynqmp"               # soc/zynqmp/soc.toml
+nova_board  = "xilinx_zynq_zcu102"   # NOVA's BOARD= value
+aliases     = ["xilinx_zynq_zcu102"] # older configs used the NOVA name as platform.board
+
+[[board.ram]]                        # default platform.ram (DDR the partitions may use)
+base = 0x0000_0000
+size = "2G"
+
+# The PS UARTs on the ZCU102's USB-serial (FTDI) channels, with their QEMU -serial index
+[uart.uart0]
+qemu_serial = 0
+
+[uart.uart1]
+qemu_serial = 1
+
+[qemu]
+machine = "xlnx-zcu102,virtualization=on"
+memory  = "4G"

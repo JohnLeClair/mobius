@@ -13,6 +13,9 @@ A box is ticked when the feature has run on that board, not just built.
 
 | Feature | ZCU102 | Raspberry Pi 4B | Raspberry Pi 5 |
 |---|:-:|:-:|:-:|
+| **Virtual devices** | | | |
+| virtio-console | ✅ | ✅ | ✅ |
+| virtio-vsock (virtual sockets between VMs) | ⬜ ⁴ | ✅ | ✅ |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
 | **Simple pass-through** | | | |
@@ -34,10 +37,21 @@ to the BCM2712 over PCIe. They need PCIe pass-through first.
 pass-through is PCIe pass-through.
 ³ None of these boards has eMMC. It comes with boards that do, such as the
 Compute Module 4 and TI AM62x boards.
+⁴ Runs in QEMU's ZCU102 model; the run on the board itself is still to do.
 
 A new board adds a column.
 
 ## What each feature means
+
+**virtio-console.** Each Linux VM gets a standard virtio console
+(`/dev/hvc0` for the kernel's messages, `/dev/hvc1` for a shell), carried to
+the board's serial console. No Möbius-specific driver is needed in the
+guest: Linux's own virtio drivers are used.
+
+**virtio-vsock.** Virtual sockets between VMs: a VM opens an `AF_VSOCK`
+socket to another VM's address (its CID), as with network sockets but
+without a network. The configuration says which VMs may talk to which.
+Linux to Linux today.
 
 **Use all of the board's RAM.** Today a configuration uses part of the RAM
 (for example the first 2 GiB on a Pi 5). The goal is that VMs can use all

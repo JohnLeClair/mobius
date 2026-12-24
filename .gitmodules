@@ -1,0 +1,4 @@
+[submodule "NOVA"]
+	path = NOVA
+	url = https://github.com/JohnLeClair/NOVA.git
+	branch = mobius-rpi5

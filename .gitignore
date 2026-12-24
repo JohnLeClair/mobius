@@ -1,0 +1,11 @@
+# Build output of the SDK tool
+*.itb
+build/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors
+.vscode/
+*.swp

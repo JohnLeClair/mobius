@@ -15,11 +15,11 @@ A box is ticked when the feature has run on that board, not just built.
 |---|:-:|:-:|:-:|
 | **Virtual devices** | | | |
 | virtio-console | ✅ | ✅ | ✅ |
-| virtio-vsock (virtual sockets between VMs) | ⬜ ⁴ | ✅ | ✅ |
+| virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
 | **Storage** | | | |
-| Large Linux root file system on SD card or eMMC | ⬜ ⁵ | ⬜ ⁵ | ⬜ ⁵ |
+| Large Linux root file system on SD card or eMMC | ⬜ ⁴ | ⬜ ⁴ | ⬜ ⁴ |
 | **Simple pass-through** | | | |
 | GPIO | ⬜ | ⬜ | ⬜ ¹ |
 | SPI | ⬜ | ⬜ | ⬜ ¹ |
@@ -39,8 +39,7 @@ to the BCM2712 over PCIe. They need PCIe pass-through first.
 pass-through is PCIe pass-through.
 ³ None of these boards has eMMC. It comes with boards that do, such as the
 Compute Module 4 and TI AM62x boards.
-⁴ Runs in QEMU's ZCU102 model; the run on the board itself is still to do.
-⁵ On the SD card: these boards have no eMMC (see ³).
+⁴ On the SD card: these boards have no eMMC (see ³).
 
 A new board adds a column.
 

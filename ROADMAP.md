@@ -16,6 +16,8 @@ A box is ticked when the feature has run on that board, not just built.
 | **Virtual devices** | | | |
 | virtio-console | ✅ | ✅ | ✅ |
 | virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ |
+| Virtual network adapters (virtio-net) between VMs | ⬜ | ⬜ | ⬜ |
+| Virtual network adapters to the board's network | ⬜ | ⬜ | ⬜ |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
 | **Storage** | | | |
@@ -103,6 +105,20 @@ guest: Linux's own virtio drivers are used.
 socket to another VM's address (its CID), as with network sockets but
 without a network. The configuration says which VMs may talk to which.
 Linux to Linux today.
+
+**Virtual network adapters (virtio-net) between VMs.** Each VM can get one
+or more standard virtio network adapters; in Linux they are ordinary
+network interfaces (`eth0`, ...) with Linux's own virtio driver. Möbius
+connects them through a virtual switch, so VMs talk to each other over
+TCP/IP (ping, ssh, HTTP, MQTT) as if they were on a LAN, without any
+network hardware. The configuration says which VMs are on which virtual
+network, and only those can reach each other.
+
+**Virtual network adapters to the board's network.** A virtual network
+that also reaches the board's own Ethernet port, so VMs can talk to other
+machines. One VM owns the real network adapter (see "Network adapter"
+pass-through below) and forwards between it and the virtual network, as a
+bridge, router or firewall, so the other VMs never touch the hardware.
 
 **Use all of the board's RAM.** Today a configuration uses part of the RAM
 (for example the first 2 GiB on a Pi 5). The goal is that VMs can use all

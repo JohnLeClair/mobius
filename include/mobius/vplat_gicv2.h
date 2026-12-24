@@ -22,4 +22,7 @@
 #define MOBIUS_VPLAT_VIRTIO_IRQ  80            /* its interrupt: INTID 80 = SPI 48, level */
 #define MOBIUS_VPLAT_VSOCK       0xA0001000    /* virtio-vsock, virtio-mmio version 2 (4 KiB), if the VM has [vm.vsock] */
 #define MOBIUS_VPLAT_VSOCK_IRQ   81            /* its interrupt: INTID 81 = SPI 49, level */
+#define MOBIUS_VPLAT_VNIC        0xA0002000    /* network adapters (virtio-net, [[vm.vnic]]): the first, 4 KiB each */
+#define MOBIUS_VPLAT_VNIC_IRQ    82            /* the first's interrupt: INTID 82 = SPI 50, level; the next +1 */
+#define MOBIUS_VPLAT_VNIC_MAX    2             /* network adapters per VM */
 #define MOBIUS_VPLAT_VTIMER_IRQ  27            /* EL1 virtual timer: PPI 27 */

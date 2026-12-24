@@ -22,6 +22,8 @@ Generates in <output-dir>:
   boot_params.bin  the boot parameter block for this configuration (docs/boot-params.md)
 """
 
+import hashlib
+import ipaddress
 import os
 import re
 import struct
@@ -55,12 +57,14 @@ GUEST_GICD = GUEST_GICC = 0      # guest-physical GIC distributor (emulated) / C
 # a virtual GICv3 in the VMM first: docs/rpi4-study.md.
 VPLAT = {
     "gicv2": {"gicd": 0xF901_0000, "gicc": 0xF902_0000, "uart": 0xFF00_0000,
-              "virtio": 0xA000_0000, "virtio_irq": 80, "vsock": 0xA000_1000, "vsock_irq": 81},
+              "virtio": 0xA000_0000, "virtio_irq": 80, "vsock": 0xA000_1000, "vsock_irq": 81,
+              "vnic": 0xA000_2000, "vnic_irq": 82, "vnic_max": 2},
 }
 # The same values as the guests see them: include/mobius/vplat_<gen>.h (checked by check_vplat_header)
 VPLAT_HEADER_KEYS = {"gicd": "MOBIUS_VPLAT_GICD", "gicc": "MOBIUS_VPLAT_GICC", "uart": "MOBIUS_VPLAT_UART",
                      "virtio": "MOBIUS_VPLAT_VIRTIO", "virtio_irq": "MOBIUS_VPLAT_VIRTIO_IRQ",
-                     "vsock": "MOBIUS_VPLAT_VSOCK", "vsock_irq": "MOBIUS_VPLAT_VSOCK_IRQ"}
+                     "vsock": "MOBIUS_VPLAT_VSOCK", "vsock_irq": "MOBIUS_VPLAT_VSOCK_IRQ",
+                     "vnic": "MOBIUS_VPLAT_VNIC", "vnic_irq": "MOBIUS_VPLAT_VNIC_IRQ", "vnic_max": "MOBIUS_VPLAT_VNIC_MAX"}
 
 NOVA_SPAN = 64 * MiB             # NOVA image + kernel memory, from its linker script
 NOVA_ALIGN = 16 * MiB            # ALIGNMENT_NOVA
@@ -69,7 +73,9 @@ FIT_RESERVE = 16 * MiB           # default boot.fit_size: where U-Boot loads mob
 # Inside that reserve, after the boot image (which must stay below 8 MiB, see boot/shim.ld):
 VMM_AREA_OFF = 9 * MiB           # one private area per VM's VMM (copy of the VMM program) ...
 VMM_AREA = 1 * MiB
-RING_AREA = 64 * 1024            # ... whose last 64 KiB are its console rings, shared with the root task
+RING_AREA = 64 * 1024            # ... whose last 64 KiB are its console rings, shared with the root task,
+NET_RING_AREA = 128 * 1024       # and before them, one 128 KiB net ring area per network adapter ([[vm.vnic]],
+VMM_PROG_MAX = VMM_AREA - RING_AREA - 2 * NET_RING_AREA   # docs/virtio-net-plan.md): the VMM program gets the rest
 CONFIG_DTB_OFF = 8 * MiB         # and between the boot image and the VMM areas: the configuration DTB
 CONFIG_DTB_MAX = 64 * 1024       # (docs/config-dtb.md), loaded there like a guest image
 NOVA_IMG_OFF = CONFIG_DTB_OFF + 512 * 1024   # then the NOVA part, nova.img (docs/boot-params.md),
@@ -191,7 +197,7 @@ def load_vm(vm, where, idx, image_default, guest_uart_default):
                               f"(github.com/JohnLeClair/mobius-guests, make guests), with their own settings; "
                               f"give the VM image = \"$MOBIUS_GUESTS/.../<app>.img\" instead")
     known(vm, where, ("name", "cpu", "priority", "budget_ms", "os", "image", "image_addr", "image_size", "memory",
-                      "console", "linux", "vsock"))
+                      "console", "linux", "vsock", "vnic"))
     v = {}
     v["name"] = string(need(vm, "name", where), f"{where}.name")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,23}", v["name"]):
@@ -243,6 +249,21 @@ def load_vm(vm, where, idx, image_default, guest_uart_default):
     v["vsock_peer_names"] = peers
     v["vsock_peers"] = 0
 
+    # Network adapters (docs/virtio-net-plan.md): [[vm.vnic]], each on a [[vnet]]; checked in validate()
+    nics = vm.get("vnic", [])
+    if isinstance(nics, dict):
+        nics = [nics]
+    if not isinstance(nics, list) or not all(isinstance(n, dict) for n in nics):
+        raise ConfigError(f"{where}.vnic must be [[vm.vnic]] tables")
+    v["vnics"] = []
+    for k, n in enumerate(nics):
+        w = f"{where}.vnic[{k}]"
+        known(n, w, ("vnet", "mac", "ipv4"))
+        v["vnics"].append({"vnet": string(need(n, "vnet", w), f"{w}.vnet"),
+                           "mac": string(n.get("mac", "auto"), f"{w}.mac"),
+                           "ipv4": string(n["ipv4"], f"{w}.ipv4") if "ipv4" in n else None,
+                           "where": w})
+
     lnx = table(vm, "linux", where, required=v["os"] == "linux" and not v["image"])
     if lnx and v["os"] != "linux":
         raise ConfigError(f"{where}.linux only applies to os = \"linux\"")
@@ -290,7 +311,19 @@ def linux_dts(c, v):
 		dma-coherent;
 	}};
 """
+    for k, n in enumerate(v["vnics"]):
+        vsock_node += f"""
+	virtio_net{k}: virtio_mmio@{n['gpa']:x} {{   /* virtio-net: network adapter eth{k}, MAC {n['mac_text']}, on vnet {n['vnet']} */
+		compatible = "virtio,mmio";
+		reg = <{cells(n['gpa'])} 0x0 0x1000>;
+		interrupts = <0 {n['irq'] - 32} 4>;
+		dma-coherent;
+	}};
+"""
     bootargs = f"console=hvc0 earlycon=cdns,{v['con_gpa']:#x} rdinit=/init"
+    if v["vnics"] and v["vnics"][0].get("ipv4_iface"):
+        ifc = v["vnics"][0]["ipv4_iface"]
+        bootargs += f" ip={ifc.ip}:::{ifc.netmask}:{v['name']}:eth0:off"
     if v["bootargs"]:
         bootargs += " " + v["bootargs"]
     return f"""// Generated by tools/novacfg.py - do not edit
@@ -469,7 +502,7 @@ def load(path):
     with open(path, "rb") as f:
         cfg = tomllib.load(f)
 
-    known(cfg, "", ("platform", "nova", "boot", "vmm", "debug", "vm"))
+    known(cfg, "", ("platform", "nova", "boot", "vmm", "debug", "vm", "vnet"))
     plat = table(cfg, "platform", "", required=True)
     nova = table(cfg, "nova", "")
     boot = table(cfg, "boot", "")
@@ -511,6 +544,22 @@ def load(path):
     if c["gdb"] != "none" and c["gdb"] == c["vmm_console"]:
         raise ConfigError(f"debug.gdb: {c['gdb']} is the console UART (vmm.console); give gdb its own UART")
     c["gdb_vm_name"] = dbg.get("gdb_vm")
+
+    # Virtual networks (docs/virtio-net-plan.md): [[vnet]], which [[vm.vnic]] adapters are on
+    nets = cfg.get("vnet", [])
+    if isinstance(nets, dict):
+        nets = [nets]
+    if not isinstance(nets, list) or not all(isinstance(n, dict) for n in nets):
+        raise ConfigError("vnet must be [[vnet]] tables")
+    c["vnets"] = []
+    for k, n in enumerate(nets):
+        known(n, f"vnet[{k}]", ("name",))
+        name = string(need(n, "name", f"vnet[{k}]"), f"vnet[{k}].name")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,30}", name):
+            raise ConfigError(f"vnet[{k}].name '{name}': letters, digits, '_' and '-', starting with a letter")
+        if name in [x["name"] for x in c["vnets"]]:
+            raise ConfigError(f"two [[vnet]] are named '{name}'")
+        c["vnets"].append({"name": name})
     c["gdb_port"] = integer(dbg.get("gdb_port", GDB_PORT_DEFAULT), "debug.gdb_port")
 
     # VMs: [[vm]] (one table per VM), or a single [vm] table (older configs)
@@ -669,6 +718,64 @@ def validate(c):
             if i != j and a["vsock_cid"] and b["vsock_cid"] and allows(a, b) and allows(b, a):
                 a["vsock_peers"] |= 1 << j
 
+    # Network adapters (docs/virtio-net-plan.md): each on a [[vnet]] that exists, unique MACs and
+    # addresses, at most vnic_max per VM; each gets its device page, interrupt and net ring area
+    nets = {n["name"]: [] for n in c["vnets"]}
+    macs, addrs = {}, {}
+    for i, v in enumerate(c["vms"]):
+        if len(v["vnics"]) > vp["vnic_max"]:
+            raise ConfigError(f"{v['where']}: {len(v['vnics'])} [[vm.vnic]], at most {vp['vnic_max']} per VM")
+        for k, n in enumerate(v["vnics"]):
+            w = n["where"]
+            if n["vnet"] not in nets:
+                raise ConfigError(f"{w}.vnet = \"{n['vnet']}\": there is no [[vnet]] of that name")
+            nets[n["vnet"]].append(f"{v['name']}.vnic[{k}]")
+            if n["mac"] == "auto":
+                h = hashlib.sha256(f"{v['name']}/{k}".encode()).digest()
+                n["mac_bytes"] = bytes([0x02, 0x4D]) + h[:4]       # locally administered, unicast
+            else:
+                m = re.fullmatch(r"([0-9A-Fa-f]{2})(:[0-9A-Fa-f]{2}){5}", n["mac"])
+                if not m:
+                    raise ConfigError(f"{w}.mac = \"{n['mac']}\": six hex bytes like 02:00:00:00:00:10, or \"auto\"")
+                n["mac_bytes"] = bytes(int(x, 16) for x in n["mac"].split(":"))
+                if n["mac_bytes"][0] & 1:
+                    raise ConfigError(f"{w}.mac = \"{n['mac']}\" is a multicast address")
+                if n["mac_bytes"] == bytes(6):
+                    raise ConfigError(f"{w}.mac must not be 00:00:00:00:00:00")
+            n["mac_text"] = ":".join(f"{b:02x}" for b in n["mac_bytes"])
+            if n["mac_bytes"] in macs:
+                raise ConfigError(f"{w} and {macs[n['mac_bytes']]} have the same MAC {n['mac_text']}")
+            macs[n["mac_bytes"]] = w
+            if n["ipv4"] is not None:
+                if v["os"] != "linux":
+                    raise ConfigError(f"{w}.ipv4: only Linux VMs are configured by Mobius (configure it in the guest)")
+                if k != 0:
+                    raise ConfigError(f"{w}.ipv4: only the first adapter's address is set by Mobius for now "
+                                      "(the kernel's ip= option configures one interface); configure this one in the guest")
+                try:
+                    iface = ipaddress.IPv4Interface(n["ipv4"])
+                except ValueError as e:
+                    raise ConfigError(f"{w}.ipv4 = \"{n['ipv4']}\": {e} (like \"10.0.0.2/24\")")
+                if "/" not in n["ipv4"]:
+                    raise ConfigError(f"{w}.ipv4 = \"{n['ipv4']}\": give the prefix too, like \"10.0.0.2/24\"")
+                key = (n["vnet"], iface.ip)
+                if key in addrs:
+                    raise ConfigError(f"{w} and {addrs[key]} both have {iface.ip} on vnet {n['vnet']}")
+                addrs[key] = w
+                n["ipv4_iface"] = iface
+            n["gpa"] = vp["vnic"] + k * page
+            n["irq"] = vp["vnic_irq"] + k
+            n["ring_phys"] = c["image_addr"] + VMM_AREA_OFF + i * VMM_AREA + VMM_PROG_MAX + k * NET_RING_AREA
+            n["ring_size"] = NET_RING_AREA
+            if overlap(v["gpa"], v["size"], n["gpa"], page):
+                raise ConfigError(f"{w}: guest RAM overlaps the adapter's page {n['gpa']:#x}")
+            if n["gpa"] in (v["con_gpa"], v["virtio_gpa"]):
+                raise ConfigError(f"{w}: the adapter's page {n['gpa']:#x} is the VM's virtual UART or virtio-console")
+    for name, users in nets.items():
+        if not users:
+            raise ConfigError(f"[[vnet]] '{name}' has no [[vm.vnic]] on it")
+    c["vnet_members"] = nets
+
     # Host-physical layout: nothing may overlap, everything inside RAM
     def in_ram(base, sz):
         return any(b <= base and base + sz <= b + s for b, s in c["ram"])
@@ -822,7 +929,10 @@ def config_dts(c, src):
     t += "\tcpu-id-regs {\n"
     for n, v in c["bd"]["id_regs"]:
         t += f"\t\t{dt_name(n)} = {u64(v)};\n"
-    t += "\t};\n\n\tvms {\n"
+    t += "\t};\n\n"
+    if c["vnets"]:
+        t += "\tvnets {\n" + "".join(f"\t\t{n['name']} {{\n\t\t}};\n" for n in c["vnets"]) + "\t};\n\n"
+    t += "\tvms {\n"
     for i, v in enumerate(c["vms"]):
         peers = [names[j] for j in range(len(names)) if v["vsock_peers"] >> j & 1]
         t += (f"\t\tvm{i} {{\n"
@@ -834,7 +944,7 @@ def config_dts(c, src):
               f"\t\t\tram = {u64(v['phys'], v['size'])};   /* host-physical base, size */\n"
               f"\t\t\tram-gpa = {u64(v['gpa'])};\n"
               f"\t\t\timage = {u64(v['image_addr'], v['image_size'])};   /* where the loader puts it, max size */\n"
-              f"\t\t\tvmm = {u64(c['image_addr'] + VMM_AREA_OFF + i * VMM_AREA, VMM_AREA - RING_AREA)};\n"
+              f"\t\t\tvmm = {u64(c['image_addr'] + VMM_AREA_OFF + i * VMM_AREA, VMM_PROG_MAX)};\n"
               f"\t\t\trings = {u64(c['image_addr'] + VMM_AREA_OFF + (i + 1) * VMM_AREA - RING_AREA, RING_AREA)};\n"
               f'\t\t\tconsole = "{v["con_backend"]}";\n'
               f"\t\t\tconsole-gpa = {u64(v['con_gpa'])};\n"
@@ -845,6 +955,14 @@ def config_dts(c, src):
             t += f"\t\t\tvsock-cid = <{v['vsock_cid']}>;\n"
             if peers:
                 t += "\t\t\tvsock-peers = " + ", ".join(f'"{p}"' for p in peers) + ";\n"
+        for k, n in enumerate(v["vnics"]):
+            t += (f"\t\t\tvnic{k} {{\n"
+                  f'\t\t\t\tvnet = "{n["vnet"]}";\n'
+                  f"\t\t\t\tmac = [{' '.join(f'{b:02x}' for b in n['mac_bytes'])}];\n"
+                  f"\t\t\t\tmmio = {u64(n['gpa'])};\n"
+                  f"\t\t\t\tirq = <{n['irq']}>;\n"
+                  f"\t\t\t\tnet-rings = {u64(n['ring_phys'], n['ring_size'])};\n"
+                  "\t\t\t};\n")
         t += "\t\t};\n"
     t += "\t};\n};\n"
     return t

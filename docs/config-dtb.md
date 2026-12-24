@@ -145,6 +145,22 @@ names carry no meaning):
 | `vsock-cid` | 32-bit | optional: its vsock address; absent: no vsock device |
 | `vsock-peers` | string list | optional: the VMs it may talk to over vsock |
 
+A VM's **network adapters** ([virtio-net-plan.md](virtio-net-plan.md)) are
+subnodes of its node, after its properties: `vnic0`, `vnic1` (at most 2):
+
+| Property | Type | Meaning |
+|---|---|---|
+| `vnet` | string | the virtual network it is on; must be in `/vnets` |
+| `mac` | 6 bytes | its MAC address: unicast, unique |
+| `mmio` | 64-bit | its virtio-mmio page, guest-physical |
+| `irq` | 32-bit | its interrupt (INTID) |
+| `net-rings` | 2 × 64-bit | its net ring area: base, size (shared with the root task) |
+
+### `/vnets` (only if there are virtual networks)
+
+One empty subnode per virtual network (`[[vnet]]`), named after it
+(`lan0`, ...). Later properties: an uplink VM, the MTU.
+
 `vmm` and `rings` are laid out by `novacfg.py` (inside the boot image's
 reserve); they are in the DTB so that the binary needn't know that layout.
 

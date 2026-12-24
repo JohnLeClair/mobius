@@ -126,6 +126,8 @@ def pick_shim(man, c):
         want.add(v["os"])
         if v["vsock_cid"]:
             want.add("vsock")
+        if v["vnics"]:
+            want.add("vnet")
     want.add("virtio-console")
     gdb = c["gdb"] in novacfg.UARTS
     if gdb:

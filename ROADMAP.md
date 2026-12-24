@@ -18,6 +18,8 @@ A box is ticked when the feature has run on that board, not just built.
 | virtio-vsock (virtual sockets between VMs) | ⬜ ⁴ | ✅ | ✅ |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
+| **Storage** | | | |
+| Large Linux root file system on SD card or eMMC | ⬜ ⁵ | ⬜ ⁵ | ⬜ ⁵ |
 | **Simple pass-through** | | | |
 | GPIO | ⬜ | ⬜ | ⬜ ¹ |
 | SPI | ⬜ | ⬜ | ⬜ ¹ |
@@ -38,6 +40,7 @@ pass-through is PCIe pass-through.
 ³ None of these boards has eMMC. It comes with boards that do, such as the
 Compute Module 4 and TI AM62x boards.
 ⁴ Runs in QEMU's ZCU102 model; the run on the board itself is still to do.
+⁵ On the SD card: these boards have no eMMC (see ³).
 
 A new board adds a column.
 
@@ -57,6 +60,18 @@ Linux to Linux today.
 (for example the first 2 GiB on a Pi 5). The goal is that VMs can use all
 the RAM the board has, including RAM above 4 GiB (the ZCU102's second DDR
 bank, the larger Pi 4B and Pi 5 models).
+
+**Large Linux root file system on SD card or eMMC.** Today a Linux VM's
+root file system is an initramfs, packed into the boot image and held in
+the VM's RAM, so it must stay small. The goal is a full root file system
+(a distribution, your application, its data) in a partition on the SD card
+or eMMC, mounted by the VM, so its size is no longer limited by RAM. Two
+ways, likely both in time:
+- **MMC or eMMC pass-through** (below): one VM owns the controller and
+  mounts its root file system directly, with full speed;
+- **a virtual disk (virtio-blk):** Möbius gives each VM its own partition
+  as a disk, so several VMs can each have a root file system on the same
+  card.
 
 **Pass-through** gives one VM a real device: the device's registers are
 mapped into that VM, and its interrupts go to that VM. The VM's own driver

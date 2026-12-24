@@ -43,6 +43,21 @@ Compute Module 4 and TI AM62x boards.
 
 A new board adds a column.
 
+## For every board
+
+| Feature | Status |
+|---|:-:|
+| Formal proof of the Möbius VMM | ⬜ |
+
+**Formal proof of the Möbius VMM.** A machine-checked mathematical proof,
+built mainly in [Rocq](https://rocq-prover.org/) (formerly Coq), that the
+VMM's C code, and the machine code compiled from it, does exactly what its
+high-level specification says. From that specification come strong safety
+and security properties, for example that one VM can never read or change
+another VM's memory or devices. A proof covers what the specification
+states and what the proof assumes (such as the NOVA microhypervisor and the
+hardware behaving as documented); both will be published with it.
+
 ## What each feature means
 
 **virtio-console.** Each Linux VM gets a standard virtio console

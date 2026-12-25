@@ -1,0 +1,134 @@
+# -----------------------------------------------------------------------------
+# Example: a FreeRTOS VM and two Linux VMs, one VM per core -- Raspberry Pi 4 Model B (4 GB)
+#
+# freertos0 is the example FreeRTOS shell with demo tasks (images/, see
+# images/LICENSE.txt). linux0 and linux1 run a Linux kernel and initramfs that
+# you build with Buildroot from this board's defconfig (docs/linux-guest.md)
+# and copy to images/linux/. On the board (QEMU has no usable Raspberry Pi model).
+#
+# linux0 and linux1 are on a virtual network, lan0: linux0 is 10.0.0.2,
+# linux1 10.0.0.3. Try: linux0# ping 10.0.0.3
+# They can also talk over virtual sockets: linux1# socat VSOCK-LISTEN:5000 -,
+# then linux0# echo hello | socat - VSOCK-CONNECT:4:5000
+#
+# Build:  ./mobius-build --config examples/rpi4b-two-linux.toml \
+#             --release releases/v0.1.0/mobius-rpi4b-0.1.0.tar.gz --out demo.itb [--fdt <board.dtb>]
+#
+# Addresses are host-physical unless stated otherwise.
+# Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
+#
+# Host-physical layout. U-Boot 2025.01 won't load above its ram_top (the end of
+# the first RAM bank), so everything U-Boot places stays in the first bank, clear
+# of the armstub at 0x0, U-Boot's load addresses (0x0008_0000, 0x0240_0000-
+# 0x0280_0000), the firmware's device tree (~0x2EF0_0000) and U-Boot at the top.
+# NOVA (moved by the boot shim) and VM RAM (copied by the VMM) use the second bank:
+#   0x0800_0000  mobius.bin; config.dtb +8 MiB, nova.img +8.5 MiB   16 MiB reserve
+#   0x0900_0000  freertos0.img area                          2 MiB (vm.image_size)
+#   0x0A00_0000  linux0.img area                             64 MiB (kernel + initramfs + DTB, ~45 MB)
+#   0x0E00_0000  linux1.img area                             64 MiB
+#   0x1200_0000  mobius.itb staging area (U-Boot load)      128 MiB (boot.fit_size)
+#   0x5000_0000  freertos0 RAM                               16 MiB
+#   0x6000_0000  linux0 RAM                                  256 MiB
+#   0x7000_0000  linux1 RAM                                  256 MiB
+#   0xF800_0000  NOVA                                        64 MiB (up to the peripherals)
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "rpi4b"                  # board/rpi4b/ (soc/bcm2711/)
+
+[nova]
+load_addr = 0xF800_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = "nouart"             # NOVA's own console is the mini-UART, which this setup doesn't enable
+
+[boot]
+image_addr = 0x0800_0000         # where U-Boot places mobius.bin (from the FIT; 2 MiB aligned)
+fit_addr   = 0x1200_0000         # where boot.scr loads mobius.itb
+fit_size   = "128M"              # mobius.itb holds two Linux images of ~45 MB (the build checks)
+
+[vmm]
+console = "uart0"                # PL011 UART0 on GPIO 14 (TX, pin 8) / 15 (RX, pin 10), 115200 8N1
+
+[[vnet]]                         # a virtual network between the two Linux VMs
+name = "lan0"
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos0.img"   # the FreeRTOS shell and demo tasks
+image_addr = 0x0900_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5000_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+backend    = "uart0"
+prefix     = true
+
+[[vm]]
+name       = "linux0"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+os         = "linux"             # kernel Image + generated device tree + initramfs: build/linux0.img
+image_addr = 0x0A00_0000
+image_size = "64M"               # kernel + initramfs + DTB; the build checks that it fits
+
+[vm.memory]
+phys_base  = 0x6000_0000
+size       = "256M"
+guest_base = 0x4000_0000         # 2 MiB aligned: the kernel is loaded at its start
+
+[vm.console]                     # virtio-console port 0 -> /dev/hvc0 (kernel console), port 1 -> /dev/hvc1
+guest_addr = 0xff00_0000         # the vUART: earlycon=cdns,<this> until virtio is up
+backend    = "uart0"
+prefix     = true
+
+[vm.linux]
+kernel    = "images/linux/Image"
+initramfs = "images/linux/rootfs.cpio.gz"
+bootargs  = ""                   # appended to "console=hvc0 earlycon=cdns,<vUART> rdinit=/init"
+
+[[vm.vnic]]                      # a network adapter on lan0 (virtio-net)
+vnet = "lan0"
+ipv4 = "10.0.0.2/24"
+
+[vm.vsock]                       # virtio-vsock: AF_VSOCK sockets between VMs
+cid   = 3                        # linux0's address
+peers = ["linux1"]               # the VMs it may talk to
+
+[[vm]]
+name       = "linux1"
+cpu        = 3
+priority   = 64
+budget_ms  = 10
+os         = "linux"             # kernel Image + generated device tree + initramfs: build/linux0.img
+image_addr = 0x0E00_0000
+image_size = "64M"               # kernel + initramfs + DTB; the build checks that it fits
+
+[vm.memory]
+phys_base  = 0x7000_0000
+size       = "256M"
+guest_base = 0x4000_0000         # 2 MiB aligned: the kernel is loaded at its start
+
+[vm.console]                     # virtio-console port 0 -> /dev/hvc0 (kernel console), port 1 -> /dev/hvc1
+guest_addr = 0xff00_0000         # the vUART: earlycon=cdns,<this> until virtio is up
+backend    = "uart0"
+prefix     = true
+
+[vm.linux]
+kernel    = "images/linux/Image"
+initramfs = "images/linux/rootfs.cpio.gz"
+bootargs  = ""                   # appended to "console=hvc0 earlycon=cdns,<vUART> rdinit=/init"
+
+[[vm.vnic]]                      # a network adapter on lan0 (virtio-net)
+vnet = "lan0"
+ipv4 = "10.0.0.3/24"
+
+[vm.vsock]
+cid   = 4                        # linux1's address
+peers = ["linux0"]

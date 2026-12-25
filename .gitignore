@@ -10,3 +10,6 @@ __pycache__/
 # Editors
 .vscode/
 *.swp
+
+# Linux guest images you build (docs/linux-guest.md)
+examples/images/linux/

@@ -1,0 +1,36 @@
+# Kernel options a Mobius Linux VM needs, as a Linux kernel config fragment.
+# All are built in (=y): they are needed before any module can be loaded.
+#
+# A Mobius VM's machine is the Mobius virtual platform, the same on every
+# board, so every kernel needs the same options. See docs/linux-guest.md.
+
+# Boot: PSCI over HVC, a device tree from Mobius, an initramfs
+CONFIG_ARM_PSCI_FW=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+
+# Early boot messages on the virtual UART (earlycon=cdns: a Cadence UART)
+CONFIG_SERIAL_XILINX_PS_UART=y
+CONFIG_SERIAL_XILINX_PS_UART_CONSOLE=y
+
+# virtio devices on virtio-mmio
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_MENU=y
+CONFIG_VIRTIO_MMIO=y
+
+# virtio-console: port 0 is /dev/hvc0 (kernel messages), port 1 is /dev/hvc1 (a shell)
+CONFIG_HVC_DRIVER=y
+CONFIG_VIRTIO_CONSOLE=y
+
+# Virtual sockets between VMs ([vm.vsock]): needed only by VMs that have one
+CONFIG_VSOCKETS=y
+CONFIG_VIRTIO_VSOCKETS=y
+
+# Virtual networks ([[vnet]], [[vm.vnic]]): the network adapter, and the
+# kernel's ip= option, which Mobius uses to set the first adapter's address
+CONFIG_NET=y
+CONFIG_INET=y
+CONFIG_NETDEVICES=y
+CONFIG_VIRTIO_NET=y
+CONFIG_IP_PNP=y

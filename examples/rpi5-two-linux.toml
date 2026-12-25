@@ -1,18 +1,18 @@
-# Example configuration for mobius-build (README.md): freertos0 is the example
-# image in images/; the two Linux VMs need your own kernel and initramfs. Set
-# IMAGES to their folder first:  export IMAGES=/path/to/your/linux/images
-#
 # -----------------------------------------------------------------------------
-# NOVA + a FreeRTOS VM and two Linux VMs that talk over virtual sockets, one
-# VM per core -- Raspberry Pi 5 Model B (any RAM size)
+# Example: a FreeRTOS VM and two Linux VMs, one VM per core -- Raspberry Pi 5 Model B (any RAM size)
 #
-# freertos0 runs a Mobius guest image; linux0 and linux1 run your arm64 Linux
-# kernel and initramfs. The kernel needs 4 KiB pages and, built in (=y):
-# CONFIG_VIRTIO_MMIO, CONFIG_VIRTIO_CONSOLE, CONFIG_SERIAL_XILINX_PS_UART and
-# _CONSOLE (the VM's early console), CONFIG_VSOCKETS and CONFIG_VIRTIO_VSOCKETS.
-# Mobius writes each Linux VM's device tree: the VM sees the Mobius virtual
-# platform, not the Pi. linux0 (CID 3) and linux1 (CID 4) can talk over
-# AF_VSOCK sockets.
+# freertos0 is the example FreeRTOS shell with demo tasks (images/, see
+# images/LICENSE.txt). linux0 and linux1 run a Linux kernel and initramfs that
+# you build with Buildroot from this board's defconfig (docs/linux-guest.md)
+# and copy to images/linux/. On the board (QEMU has no usable Raspberry Pi model).
+#
+# linux0 and linux1 are on a virtual network, lan0: linux0 is 10.0.0.2,
+# linux1 10.0.0.3. Try: linux0# ping 10.0.0.3
+# They can also talk over virtual sockets: linux1# socat VSOCK-LISTEN:5000 -,
+# then linux0# echo hello | socat - VSOCK-CONNECT:4:5000
+#
+# Build:  ./mobius-build --config examples/rpi5-two-linux.toml \
+#             --release releases/v0.1.0/mobius-rpi5-0.1.0.tar.gz --out demo.itb [--fdt <board.dtb>]
 #
 # Addresses are host-physical unless stated otherwise.
 # Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
@@ -24,9 +24,9 @@
 # (0x4000_0000-0x8000_0000):
 #   0x0800_0000  mobius.bin; config.dtb +8 MiB, nova.img +8.5 MiB   16 MiB reserve
 #   0x0900_0000  freertos0.img area                          2 MiB (vm.image_size)
-#   0x0A00_0000  linux0.img area                             32 MiB (~28 MB kernel + initramfs + DTB)
-#   0x0C00_0000  linux1.img area                             32 MiB
-#   0x0E00_0000  mobius.itb staging area (U-Boot load)       64 MiB (boot.fit_size)
+#   0x0A00_0000  linux0.img area                             64 MiB (kernel + initramfs + DTB, ~45 MB)
+#   0x0E00_0000  linux1.img area                             64 MiB
+#   0x1200_0000  mobius.itb staging area (U-Boot load)      128 MiB (boot.fit_size)
 #   0x5000_0000  freertos0 RAM                               16 MiB
 #   0x5800_0000  linux0 RAM                                  256 MiB
 #   0x6800_0000  linux1 RAM                                  256 MiB
@@ -42,18 +42,21 @@ cmdline   = ""                   # NOVA's console is the debug UART too (its boa
 
 [boot]
 image_addr = 0x0800_0000         # where U-Boot places mobius.bin (from the FIT; 2 MiB aligned)
-fit_addr   = 0x0E00_0000         # where boot.scr loads mobius.itb
-fit_size   = "64M"               # mobius.itb holds two ~28 MB Linux images (the build checks)
+fit_addr   = 0x1200_0000         # where boot.scr loads mobius.itb
+fit_size   = "128M"              # mobius.itb holds two Linux images of ~45 MB (the build checks)
 
 [vmm]
 console = "uart10"               # the debug UART (3-pin connector between the HDMI ports), 115200 8N1
+
+[[vnet]]                         # a virtual network between the two Linux VMs
+name = "lan0"
 
 [[vm]]
 name       = "freertos0"
 cpu        = 1
 priority   = 64
 budget_ms  = 10
-image      = "images/freertos0.img"   # the example shell and demo tasks
+image      = "images/freertos0.img"   # the FreeRTOS shell and demo tasks
 image_addr = 0x0900_0000
 image_size = "2M"
 
@@ -73,7 +76,7 @@ priority   = 64
 budget_ms  = 10
 os         = "linux"             # kernel Image + generated device tree + initramfs: build/linux0.img
 image_addr = 0x0A00_0000
-image_size = "32M"               # kernel + initramfs + DTB; the build checks that it fits
+image_size = "64M"               # kernel + initramfs + DTB; the build checks that it fits
 
 [vm.memory]
 phys_base  = 0x5800_0000
@@ -86,9 +89,13 @@ backend    = "uart10"
 prefix     = true
 
 [vm.linux]
-kernel    = "$IMAGES/Image"            # your arm64 Linux kernel (4 KiB pages; virtio-mmio, virtio-console, vsock built in)
-initramfs = "$IMAGES/initramfs.cpio.gz"   # your initramfs (its /init runs as PID 1)
+kernel    = "images/linux/Image"
+initramfs = "images/linux/rootfs.cpio.gz"
 bootargs  = ""                   # appended to "console=hvc0 earlycon=cdns,<vUART> rdinit=/init"
+
+[[vm.vnic]]                      # a network adapter on lan0 (virtio-net)
+vnet = "lan0"
+ipv4 = "10.0.0.2/24"
 
 [vm.vsock]                       # virtio-vsock: AF_VSOCK sockets between VMs
 cid   = 3                        # linux0's address
@@ -100,8 +107,8 @@ cpu        = 3
 priority   = 64
 budget_ms  = 10
 os         = "linux"             # kernel Image + generated device tree + initramfs: build/linux1.img
-image_addr = 0x0C00_0000
-image_size = "32M"               # kernel + initramfs + DTB; the build checks that it fits
+image_addr = 0x0E00_0000
+image_size = "64M"               # kernel + initramfs + DTB; the build checks that it fits
 
 [vm.memory]
 phys_base  = 0x6800_0000
@@ -114,9 +121,13 @@ backend    = "uart10"
 prefix     = true
 
 [vm.linux]
-kernel    = "$IMAGES/Image"            # your arm64 Linux kernel (4 KiB pages; virtio-mmio, virtio-console, vsock built in)
-initramfs = "$IMAGES/initramfs.cpio.gz"   # your initramfs (its /init runs as PID 1)
+kernel    = "images/linux/Image"
+initramfs = "images/linux/rootfs.cpio.gz"
 bootargs  = ""                   # appended to "console=hvc0 earlycon=cdns,<vUART> rdinit=/init"
+
+[[vm.vnic]]                      # a network adapter on lan0 (virtio-net)
+vnet = "lan0"
+ipv4 = "10.0.0.3/24"
 
 [vm.vsock]
 cid   = 4                        # linux1's address

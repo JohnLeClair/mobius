@@ -38,6 +38,34 @@ Möbius virtual platform, so the same two images run on every board:
 `examples/` has the same system for the ZCU102, the Raspberry Pi 4B and
 the Raspberry Pi 5.
 
+### With Linux: two Linux VMs on a virtual network
+
+Mobius doesn't ship Linux images: you build a kernel and an initramfs with
+Buildroot, from your board's stock defconfig, following
+**[docs/linux-guest.md](docs/linux-guest.md)**. It lists the packages to
+install, and the kernel options and Buildroot settings to add in
+`menuconfig`. Copy the two files to `examples/images/linux/`, then:
+
+```bash
+./mobius-build --config examples/zcu102-two-linux.toml --release releases/v0.1.0/mobius-zcu102-0.1.0.tar.gz
+./mobius-run-qemu examples/zcu102-two-linux.itb
+```
+
+freertos0 as above, plus linux0 and linux1, on a virtual network, `lan0`:
+linux0 is 10.0.0.2, linux1 10.0.0.3. At the menu, `1` and Enter goes to
+linux0 (log in as `root`, `Ctrl-]` `2` for linux1); QEMU boots them in
+about a minute. Then try:
+
+```
+linux0# ping 10.0.0.3
+linux1# socat VSOCK-LISTEN:5000 -                    # virtual sockets, then:
+linux0# echo hello | socat - VSOCK-CONNECT:4:5000
+```
+
+`Ctrl-]` `n` shows each network adapter's traffic.
+`examples/rpi4b-two-linux.toml` and `examples/rpi5-two-linux.toml` are the
+same system on the Raspberry Pis.
+
 ## Your own project
 
 Put your configuration and your guest images in a folder of your own:
@@ -46,7 +74,7 @@ Put your configuration and your guest images in a folder of your own:
 my-project/
   my-system.toml      board, VMs, and image = "freertos0.img" (paths are from this folder)
   freertos0.img
-  linux/Image  linux/initramfs.cpio.gz
+  linux/Image  linux/rootfs.cpio.gz
 ```
 
 ```bash
@@ -68,7 +96,8 @@ image to the boot medium, and `bootm` it at `boot.fit_addr`.
   vsock) and **where your OS images are**. Examples are in `examples/`;
 - **your OS images**, built with your own tools: a Möbius guest image
   ([docs/guest-image-format.md](docs/guest-image-format.md)) for FreeRTOS or
-  bare metal, or an arm64 Linux kernel `Image` and an initramfs;
+  bare metal, or an arm64 Linux kernel `Image` and an initramfs
+  ([docs/linux-guest.md](docs/linux-guest.md) builds them with Buildroot);
 - for a board, the **board's device tree** (`.dtb`) from your U-Boot build:
   U-Boot's `bootm` wants one in the image (Möbius doesn't use it). Images
   for QEMU don't need it;
@@ -123,9 +152,11 @@ What comes next (using all of the RAM, device pass-through) is in
   GIC, guest ID registers).
 - `include/mobius/`: the guest-side contract (the virtual platform's
   devices, the VM info block) and the boot parameter block.
-- `docs/`: the formats: guest images, the configuration DTB, the boot
-  parameter block.
-- `examples/`: configurations to start from, and two example guest images.
+- `docs/`: the formats (guest images, the configuration DTB, the boot
+  parameter block) and how to build a Linux guest.
+- `examples/`: configurations to start from, two example FreeRTOS guest
+  images, and the kernel and Buildroot settings for Linux guests
+  (`examples/linux/`).
 - `NOVA/`: the NOVA microhypervisor, as a submodule. It is our fork
   ([JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA), branch
   `mobius-rpi5`) of NOVA with board files added (for example the BCM2712).

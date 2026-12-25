@@ -1,0 +1,135 @@
+# -----------------------------------------------------------------------------
+# Example: a FreeRTOS VM and two Linux VMs, one VM per core -- Xilinx ZCU102 (Zynq UltraScale+ MPSoC)
+#
+# freertos0 is the example FreeRTOS shell with demo tasks (images/, see
+# images/LICENSE.txt). linux0 and linux1 run a Linux kernel and initramfs that
+# you build with Buildroot from this board's defconfig (docs/linux-guest.md)
+# and copy to images/linux/. Runs on the board, and in QEMU's ZCU102 model with mobius-run-qemu.
+#
+# linux0 and linux1 are on a virtual network, lan0: linux0 is 10.0.0.2,
+# linux1 10.0.0.3. Try: linux0# ping 10.0.0.3
+# They can also talk over virtual sockets: linux1# socat VSOCK-LISTEN:5000 -,
+# then linux0# echo hello | socat - VSOCK-CONNECT:4:5000
+#
+# Build:  ./mobius-build --config examples/zcu102-two-linux.toml \
+#             --release releases/v0.1.0/mobius-zcu102-0.1.0.tar.gz --out demo.itb [--fdt <board.dtb>]
+#
+# Addresses are host-physical unless stated otherwise.
+# Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
+#
+# Host-physical layout (low 2 GiB DDR bank; novacfg checks that nothing overlaps):
+#   0x1000_0000  mobius.bin; config.dtb +8 MiB, nova.img +8.5 MiB   16 MiB reserve
+#   0x1100_0000  freertos0.img                               16 MiB (= its memory.size)
+#   0x1400_0000  mobius.itb staging area (U-Boot fatload)    96 MiB (boot.fit_size; the FIT is ~60 MB)
+#   0x2000_0000  linux0.img                                  256 MiB (= its memory.size)
+#   0x3000_0000  linux1.img                                  256 MiB
+#   0x4000_0000  freertos0 RAM                               16 MiB
+#   0x5000_0000  linux0 RAM                                  256 MiB
+#   0x6000_0000  linux1 RAM                                  256 MiB
+#   0x7c00_0000  NOVA                                        64 MiB
+# Each VM's image area is as large as its RAM (the whole .img must fit in
+# memory.size), so two 256 MiB Linux VMs need 512 MiB of image areas.
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "zcu102"                 # board/zcu102/ (NOVA BOARD=, UARTs, GIC: board/zcu102/board.toml)
+cpus  = 4                        # Cortex-A53 cores present: root task on 0, one VM on each of 1..3
+
+[[platform.ram]]                 # DDR banks that partitions may use (repeat for more banks)
+base = 0x0000_0000
+size = "2G"
+
+[nova]
+load_addr = 0x7c00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""                   # NOVA options: nosmmu, nouart, ... (space separated)
+
+[boot]
+image_addr = 0x1000_0000         # where U-Boot / QEMU places build/mobius.bin (2 MiB aligned)
+fit_addr   = 0x1400_0000         # where U-Boot loads the single image mobius.itb (make fit)
+fit_size   = "96M"               # room for it there: mobius.itb holds two ~30 MB Linux images (the build checks)
+
+[vmm]
+console = "uart0"                # serialized console for all VMs (output + keyboard input): uart0 | uart1 | none
+
+# One [[vm]] table per VM (each on its own core). See config/zcu102-linux.toml for the
+# Linux keys and config/zcu102-two-vms.toml for the FreeRTOS ones.
+[[vnet]]
+name = "lan0"
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos0.img"   # the FreeRTOS shell and demo tasks
+image_addr = 0x1100_0000
+
+[vm.memory]
+phys_base  = 0x4000_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true
+
+[[vm]]
+name       = "linux0"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+os         = "linux"
+image_addr = 0x2000_0000
+
+[vm.memory]
+phys_base  = 0x5000_0000
+size       = "256M"
+guest_base = 0x4000_0000         # every VM has its own guest-physical space: the same layout for both
+
+[vm.console]                     # virtio-console port 0 -> /dev/hvc0 (kernel console), port 1 -> /dev/hvc1
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true
+
+[vm.linux]                       # the same kernel and initramfs for both; each VM gets its own DTB
+kernel    = "images/linux/Image"
+initramfs = "images/linux/rootfs.cpio.gz"
+
+[[vm.vnic]]                      # a network adapter on lan0 (virtio-net)
+vnet = "lan0"
+ipv4 = "10.0.0.2/24"
+
+[vm.vsock]                       # virtio-vsock: AF_VSOCK sockets between VMs
+cid   = 3                        # linux0's address
+peers = ["linux1"]               # the VMs it may talk to
+
+[[vm]]
+name       = "linux1"
+cpu        = 3
+priority   = 64
+budget_ms  = 10
+os         = "linux"
+image_addr = 0x3000_0000
+
+[vm.memory]
+phys_base  = 0x6000_0000
+size       = "256M"
+guest_base = 0x4000_0000
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true
+
+[vm.linux]
+kernel    = "images/linux/Image"
+initramfs = "images/linux/rootfs.cpio.gz"
+
+[[vm.vnic]]
+vnet = "lan0"
+ipv4 = "10.0.0.3/24"
+
+[vm.vsock]
+cid   = 4                        # linux1's address
+peers = ["linux0"]

@@ -1,0 +1,21 @@
+# Buildroot settings for a Mobius Linux VM, on top of the board's stock
+# Buildroot defconfig (zynqmp_zcu102_defconfig, raspberrypi4_64_defconfig,
+# raspberrypi5_defconfig). docs/linux-guest.md lists where each one is in
+# `make menuconfig`, for setting them by hand instead.
+
+# The root file system as an initramfs too (rootfs.cpio.gz)
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_CPIO_GZIP=y
+
+# A login prompt on the VM's shell console, /dev/hvc1 (root, no password)
+BR2_TARGET_GENERIC_GETTY_PORT="hvc1"
+
+# No /etc/hostname: the kernel's ip= option names the VM after its Mobius name
+BR2_TARGET_GENERIC_HOSTNAME=""
+
+# No DHCP (the Raspberry Pi defconfigs ask for it on eth0): Mobius sets the
+# address, and a DHCP client would clear it
+BR2_SYSTEM_DHCP=""
+
+# socat: talk over virtual sockets (VSOCK-LISTEN, VSOCK-CONNECT) and TCP
+BR2_PACKAGE_SOCAT=y

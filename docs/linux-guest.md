@@ -278,17 +278,26 @@ The VMs are on the virtual network `lan0`, linux0 at 10.0.0.2 and linux1 at
 ```
 
 They can also talk over virtual sockets (vsock): linux0's address (CID) is
-3 and linux1's is 4. On linux1:
+3 and linux1's is 4. On linux1, start a listener on port 5000 that prints
+what it receives (`,fork`: it keeps listening after each connection;
+`Ctrl-C` stops it):
 
 ```
-# socat VSOCK-LISTEN:5000 -
+# socat -u VSOCK-LISTEN:5000,fork STDOUT
 ```
+
+Leave it running in the foreground: a background job (`&`) that writes to
+the console is stopped by the shell ("Stopped (tty output)").
 
 then on linux0:
 
 ```
 # echo hello | socat - VSOCK-CONNECT:4:5000
 ```
+
+and switch back to linux1 (`Ctrl-]` `2`): it printed `hello`. A VM's
+output while the console is on another VM is kept, and shown when you
+switch to it.
 
 `poweroff` stops only that VM; the others run on.
 

@@ -58,7 +58,7 @@ about a minute. Then try:
 
 ```
 linux0# ping 10.0.0.3
-linux1# socat VSOCK-LISTEN:5000 -                    # virtual sockets, then:
+linux1# socat -u VSOCK-LISTEN:5000,fork STDOUT      # virtual sockets, then:
 linux0# echo hello | socat - VSOCK-CONNECT:4:5000
 ```
 

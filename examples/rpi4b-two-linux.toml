@@ -8,8 +8,9 @@
 #
 # linux0 and linux1 are on a virtual network, lan0: linux0 is 10.0.0.2,
 # linux1 10.0.0.3. Try: linux0# ping 10.0.0.3
-# They can also talk over virtual sockets: linux1# socat VSOCK-LISTEN:5000 -,
-# then linux0# echo hello | socat - VSOCK-CONNECT:4:5000
+# They can also talk over virtual sockets:
+#   linux1# socat -u VSOCK-LISTEN:5000,fork STDOUT     (Ctrl-C stops it)
+#   linux0# echo hello | socat - VSOCK-CONNECT:4:5000
 #
 # Build:  ./mobius-build --config examples/rpi4b-two-linux.toml \
 #             --release releases/v0.1.0/mobius-rpi4b-0.1.0.tar.gz --out demo.itb [--fdt <board.dtb>]

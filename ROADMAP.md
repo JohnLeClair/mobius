@@ -52,7 +52,29 @@ A new board adds a column.
 
 | Feature | Status |
 |---|:-:|
+| Device tree import for pass-through: a command-line tool | ⬜ |
+| Device tree import for pass-through: a GUI | ⬜ |
 | Formal proof of the Möbius VMM | ⬜ |
+
+**Device tree import for pass-through.** A board's devices that VMs can own
+are described in its device catalogue (`[device.<name>]` entries: registers,
+interrupts, Linux `compatible`, clocks, properties). Writing an entry by hand
+means reading the board's device tree. The import tool does it from the
+board's `.dtb` or `.dts`: it translates each node's registers through its
+parent buses to physical addresses, follows its interrupts to the GIC,
+finds devices that share an interrupt or a register page, carries over the
+chips on a bus as child nodes, and warns about what a VM can't have or what
+must be set up at boot (clocks, resets, pins, DMA channels). Clock rates,
+which the device tree doesn't hold, come from the hardware design where
+there is one (a Xilinx `.xsa`) or are entered by hand.
+- **Command-line tool first:** `mobius-dt-import board.dtb <node>` prints the
+  catalogue entry and its warnings.
+- **Then a GUI:** the device tree as a tree view; tick the nodes to pass
+  through, choose the VM for each, edit clock rates, and see conflicts
+  (shared interrupts or pages, missing dependencies) as you go. It writes
+  the catalogue entries and each VM's `devices = [...]`.
+- Later, the same tool imports the ZynqMP's FPGA (PL) devices from the
+  hardware design.
 
 **Formal proof of the Möbius VMM.** A machine-checked mathematical proof,
 built mainly in [Rocq](https://rocq-prover.org/) (formerly Coq), that the

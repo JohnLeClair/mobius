@@ -23,9 +23,9 @@ A box is ticked when the feature has run on that board, not just built.
 | **Storage** | | | |
 | Large Linux root file system on SD card or eMMC | ⬜ ⁴ | ⬜ ⁴ | ⬜ ⁴ |
 | **Simple pass-through** | | | |
-| GPIO | ⬜ | ⬜ | ⬜ ¹ |
-| SPI | ⬜ | ⬜ | ⬜ ¹ |
-| I2C | ⬜ | ⬜ | ⬜ ¹ |
+| GPIO | ✅ | ✅ | ⬜ ¹ |
+| SPI | ⬜ ⁷ | ✅ | ⬜ ¹ |
+| I2C | ✅ | ✅ | ⬜ ¹ |
 | **Complex pass-through** | | | |
 | PCIe | ⬜ | ⬜ ² | ⬜ |
 | Network adapter | ⬜ | ⬜ | ⬜ ¹ |
@@ -42,6 +42,8 @@ pass-through is PCIe pass-through.
 ³ None of these boards has eMMC. It comes with boards that do, such as the
 Compute Module 4 and TI AM62x boards.
 ⁴ On the SD card: these boards have no eMMC (see ³).
+⁷ Runs in QEMU's ZCU102 model; not tried on the board yet, whose test design
+(the Vitis ZCU102 base platform) doesn't enable the SPI controllers.
 ⁶ Zynq UltraScale+ MPSoC devices in general: Mobius uses what they share
 (the Cortex-A53 cores, the GIC, the UARTs). Tested on the AMD Xilinx
 ZCU102; the release archive is built for it (`mobius-zcu102`).

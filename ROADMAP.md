@@ -11,7 +11,7 @@ A box is ticked when the feature has run on that board, not just built.
 
 ## The chart
 
-| Feature | ZCU102 | Raspberry Pi 4B | Raspberry Pi 5 |
+| Feature | Xilinx Zynq UltraScale+ ⁶ | Raspberry Pi 4B | Raspberry Pi 5 |
 |---|:-:|:-:|:-:|
 | **Virtual devices** | | | |
 | virtio-console | ✅ | ✅ | ✅ |
@@ -42,6 +42,9 @@ pass-through is PCIe pass-through.
 ³ None of these boards has eMMC. It comes with boards that do, such as the
 Compute Module 4 and TI AM62x boards.
 ⁴ On the SD card: these boards have no eMMC (see ³).
+⁶ Zynq UltraScale+ MPSoC devices in general: Mobius uses what they share
+(the Cortex-A53 cores, the GIC, the UARTs). Tested on the AMD Xilinx
+ZCU102; the release archive is built for it (`mobius-zcu102`).
 
 A new board adds a column.
 

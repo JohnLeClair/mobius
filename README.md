@@ -84,9 +84,13 @@ my-project/
 
 `mobius-build` writes `my-project/my-system.itb`. For a board, add the
 board's device tree (`--fdt <board.dtb>`, from your U-Boot build), copy the
-image to the boot medium, and `bootm` it at `boot.fit_addr`. On a Raspberry
-Pi 4B or 5, [docs/boot-raspberry-pi.md](docs/boot-raspberry-pi.md) makes the
-SD card: U-Boot from Buildroot, `config.txt`, `boot.scr` and the image.
+image to the boot medium, and `bootm` it at `boot.fit_addr`. The SD card:
+- **ZCU102:** [docs/boot-zcu102.md](docs/boot-zcu102.md). The SDK has a
+  ready-made `BOOT.BIN` (`examples/images/zcu102/`), so the card needs only
+  `BOOT.BIN`, `boot.scr` and the image; or make your own with Vitis or
+  PetaLinux.
+- **Raspberry Pi 4B or 5:** [docs/boot-raspberry-pi.md](docs/boot-raspberry-pi.md):
+  U-Boot from Buildroot, `config.txt`, `boot.scr` and the image.
 
 ## How it works
 
@@ -155,12 +159,12 @@ What comes next (using all of the RAM, device pass-through) is in
 - `include/mobius/`: the guest-side contract (the virtual platform's
   devices, the VM info block) and the boot parameter block.
 - `docs/`: the formats (guest images, the configuration DTB, the boot
-  parameter block), how to build a Linux guest, and how to boot a
-  Raspberry Pi.
+  parameter block), how to build a Linux guest, and how to boot each
+  board.
 - `examples/`: configurations to start from, two example FreeRTOS guest
-  images, the kernel and Buildroot settings for Linux guests
-  (`examples/linux/`), and the U-Boot settings for the Raspberry Pis
-  (`examples/boot/`).
+  images, a ZCU102 `BOOT.BIN` (`examples/images/zcu102/`), the kernel and
+  Buildroot settings for Linux guests (`examples/linux/`), and the U-Boot
+  settings for the Raspberry Pis (`examples/boot/`).
 - `NOVA/`: the NOVA microhypervisor, as a submodule. It is our fork
   ([JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA), branch
   `mobius-rpi5`) of NOVA with board files added (for example the BCM2712).

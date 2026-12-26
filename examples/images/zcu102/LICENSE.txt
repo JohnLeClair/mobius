@@ -1,0 +1,109 @@
+BOOT.BIN for the Xilinx ZCU102
+==============================
+
+A ready-made SD card boot image for the ZCU102, so an SD card with BOOT.BIN
+and a Mobius image (mobius.itb) is all the board needs. See
+docs/boot-zcu102.md. It was put together with Vitis 2024.2 bootgen from
+boot.bif (in this folder):
+
+  Part          What it is                               Licence
+  fsbl.elf      the First Stage Boot Loader (FSBL)       MIT
+  pmufw.elf     the Platform Management Unit firmware    MIT
+  bl31.elf      Arm Trusted Firmware-A (TF-A), at EL3    BSD-3-Clause
+  u-boot.elf    U-Boot 2024.01, at EL2                   GPL-2.0
+  u-boot.dtb    the ZCU102 Rev1.0 device tree, for U-Boot GPL-2.0 (or later)
+
+fsbl.elf, pmufw.elf and bl31.elf are unchanged from AMD's Vitis 2024.2
+ZCU102 base platform (xilinx_zcu102_base_202420_1), SHA-256:
+  fsbl.elf   9fea86f1798fb6286d932dab6afcb972854033f1c8e061d0cc801c9c7ad68167
+  pmufw.elf  b29e8a98b8d1970316ad35136e04f6a41c5ab23e0c888d23bebd9b87d76912aa
+  bl31.elf   448cad4625a3813918061bebdc7af80958f3355324fbb8cb87d48c460356161d
+The FSBL sets up the board's PS and DDR the way that base platform's
+hardware design does.
+
+
+U-Boot (GPL-2.0)
+----------------
+
+u-boot.elf and u-boot.dtb were built for Mobius from Xilinx's U-Boot,
+u-boot-xlnx, tag xlnx_rebase_v2024.01_2024.2, without changes:
+
+  https://github.com/Xilinx/u-boot-xlnx/tree/xlnx_rebase_v2024.01_2024.2
+
+with its stock configuration and GCC 13.3.0 for aarch64:
+
+  make xilinx_zynqmp_virt_defconfig
+  make DEVICE_TREE=zynqmp-zcu102-rev1.0
+
+That tag and these two commands are the complete corresponding source of
+u-boot.elf and u-boot.dtb. The licence is in GPL-2.0.txt (this folder).
+
+Written offer: for at least three years from 2026-12-26, and for as long
+as this BOOT.BIN is distributed, anyone who received it can also get that
+source from the Mobius project, on a physical medium or as a download, for
+no more than the cost of providing it, by asking at
+https://github.com/JohnLeClair/Mobius (an issue).
+
+
+FSBL and PMU firmware (MIT)
+---------------------------
+
+From Xilinx's embeddedsw (https://github.com/Xilinx/embeddedsw).
+
+Copyright (C) 2015 - 2022 Xilinx, Inc.
+Copyright (C) 2022 - 2024 Advanced Micro Devices, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+Trusted Firmware-A (BSD-3-Clause)
+---------------------------------
+
+From Xilinx's arm-trusted-firmware (https://github.com/Xilinx/arm-trusted-firmware),
+release xlnx_rebase_v2.10.
+
+Copyright (c) 2013-2024, Arm Limited and Contributors. All rights reserved.
+Copyright (c) 2014-2022, Xilinx, Inc. All rights reserved.
+Copyright (c) 2022-2024, Advanced Micro Devices, Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+- Redistributions of source code must retain the above copyright notice,
+  this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+- Neither the name of Arm nor the names of its contributors may be used to
+  endorse or promote products derived from this software without specific
+  prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.

@@ -84,7 +84,9 @@ my-project/
 
 `mobius-build` writes `my-project/my-system.itb`. For a board, add the
 board's device tree (`--fdt <board.dtb>`, from your U-Boot build), copy the
-image to the boot medium, and `bootm` it at `boot.fit_addr`.
+image to the boot medium, and `bootm` it at `boot.fit_addr`. On a Raspberry
+Pi 4B or 5, [docs/boot-raspberry-pi.md](docs/boot-raspberry-pi.md) makes the
+SD card: U-Boot from Buildroot, `config.txt`, `boot.scr` and the image.
 
 ## How it works
 
@@ -153,10 +155,12 @@ What comes next (using all of the RAM, device pass-through) is in
 - `include/mobius/`: the guest-side contract (the virtual platform's
   devices, the VM info block) and the boot parameter block.
 - `docs/`: the formats (guest images, the configuration DTB, the boot
-  parameter block) and how to build a Linux guest.
+  parameter block), how to build a Linux guest, and how to boot a
+  Raspberry Pi.
 - `examples/`: configurations to start from, two example FreeRTOS guest
-  images, and the kernel and Buildroot settings for Linux guests
-  (`examples/linux/`).
+  images, the kernel and Buildroot settings for Linux guests
+  (`examples/linux/`), and the U-Boot settings for the Raspberry Pis
+  (`examples/boot/`).
 - `NOVA/`: the NOVA microhypervisor, as a submodule. It is our fork
   ([JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA), branch
   `mobius-rpi5`) of NOVA with board files added (for example the BCM2712).

@@ -22,7 +22,7 @@ git clone https://github.com/JohnLeClair/Mobius.git && cd Mobius
 
 Two FreeRTOS VMs start; `0` and Enter at the console menu gives freertos0's shell (`help`, `tasks`, `cpu`).
 
-For Linux VMs, build a kernel and an initramfs with Buildroot from your board's defconfig, as [docs/linux-guest.md](https://github.com/JohnLeClair/Mobius/blob/main/docs/linux-guest.md) shows; `examples/zcu102-two-linux.toml` then runs two Linux VMs on a virtual network.
+For Linux VMs, build a kernel and an initramfs with Buildroot from your board's defconfig, as [docs/linux-guest.md](../../docs/linux-guest.md) shows; `examples/zcu102-two-linux.toml` then runs two Linux VMs on a virtual network.
 
 ## What runs
 
@@ -35,5 +35,5 @@ For Linux VMs, build a kernel and an initramfs with Buildroot from your board's 
 ## Notes
 
 - **Licence.** The Möbius binaries are for evaluation: you may use, copy and share them to try out and evaluate Möbius; all other rights reserved; provided as is, without warranty. NOVA is GPL-2.0: its source is [JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA) at commit `144ddf124bd13fdaac7911809a03e655e9d3f563`. libfdt is BSD-2-Clause. Details in each archive's `LICENSES/README.txt`.
-- **Testing.** Tested in QEMU (ZCU102 model): the console, gdb stub and vsock tests, and two Linux VMs (built with Buildroot from `zynqmp_zcu102_defconfig`, as docs/linux-guest.md shows) with ping and vsock between them, all on images built from these archives with `mobius-build`. These exact archives have not been run on a board yet (`hardware_tested = false` in each manifest). During development the same code ran on the ZCU102; on the Raspberry Pi 4B and 5, versions from before the configuration DTB ran (FreeRTOS, Linux, vsock), and this one hasn't yet; virtual networks ran on the ZCU102 only.
+- **Testing.** Tested in QEMU (ZCU102 model): the console, gdb stub and vsock tests, and two Linux VMs (built with Buildroot from `zynqmp_zcu102_defconfig`, as docs/linux-guest.md shows) with ping and vsock between them, all on images built from these archives with `mobius-build`. On a **Raspberry Pi 4B and a Raspberry Pi 5** (2026-12-26), images built from these exact archives ran: two FreeRTOS VMs, and two Linux VMs with login, ping over a virtual network and vsock (on the Pi 4B, a guest built exactly as docs/linux-guest.md says, with the boot files docs/boot-raspberry-pi.md describes). Their manifests were written before those runs and still say `hardware_tested = false`, so `mobius-build` still prints a note. During development the same code ran on the ZCU102 (including virtual networks); these exact archives have run there in QEMU only.
 - **Reproducible.** Built from Möbius commit `a64efda807d9`: the same commit gives byte-identical archives.

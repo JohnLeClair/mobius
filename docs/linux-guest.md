@@ -263,8 +263,10 @@ The ZCU102 system also runs in QEMU:
 ```
 
 On a board, add the board's device tree, `--fdt <board.dtb>` (Buildroot
-puts it in `output/images/`), and boot the `.itb` with U-Boot as the main
-[README](../README.md) shows.
+puts it in `output/images/`), and boot the `.itb` with U-Boot: on a
+Raspberry Pi as [boot-raspberry-pi.md](boot-raspberry-pi.md) shows (the same
+Buildroot folder gives you U-Boot and the firmware), on the ZCU102 as the
+main [README](../README.md) shows.
 
 At the Mobius menu, `1` and Enter goes to linux0. Log in as `root` (no
 password). `Ctrl-]` `2` switches to linux1, and `Ctrl-]` `n` shows the

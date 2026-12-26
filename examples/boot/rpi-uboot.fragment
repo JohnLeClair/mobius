@@ -1,0 +1,8 @@
+# U-Boot config fragment for Mobius on the Raspberry Pi 4B and 5
+# (U-Boot's rpi_4 and rpi_arm64 defconfigs). See docs/boot-raspberry-pi.md.
+#
+# mobius.itb is a FIT image with SHA-256 hashes. rpi_4_defconfig leaves FIT
+# out (bootm then says "Wrong Image Type for bootm command"), and FIT alone
+# has no SHA-256 ("sha256 error! Unsupported hash algorithm").
+CONFIG_FIT=y
+CONFIG_SHA256=y

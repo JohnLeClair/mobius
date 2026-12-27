@@ -20,10 +20,13 @@ A box is ticked when the feature has run on that board, not just built.
 | Virtual network adapters to the board's network | ⬜ | ⬜ | ⬜ |
 | **CPUs** | | | |
 | VMs with more than one core | ⬜ | ⬜ | ⬜ |
+| Several VMs sharing a core | ⬜ | ⬜ | ⬜ |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
 | **Storage** | | | |
 | Large Linux root file system on SD card or eMMC | ⬜ ⁴ | ⬜ ⁴ | ⬜ ⁴ |
+| **Linux VMs** | | | |
+| Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ |
 | **Simple pass-through** | | | |
 | GPIO | ✅ | ✅ | ⬜ ¹ |
 | SPI | ⬜ ⁷ | ✅ | ⬜ ¹ |
@@ -46,6 +49,7 @@ Compute Module 4 and TI AM62x boards.
 ⁴ On the SD card: these boards have no eMMC (see ³).
 ⁷ Runs in QEMU's ZCU102 model; not tried on the board yet, whose test design
 (the Vitis ZCU102 base platform) doesn't enable the SPI controllers.
+⁸ Needs the large root file system (above) for the images and their data.
 ⁶ Zynq UltraScale+ MPSoC devices in general: Mobius uses what they share
 (the Cortex-A53 cores, the GIC, the UARTs). Tested on the AMD Xilinx
 ZCU102; the release archive is built for it (`mobius-zcu102`).
@@ -157,6 +161,15 @@ usual way (PSCI), and its CPUs send each other interrupts through the
 virtual GIC. The configuration says which cores each VM gets, and no two
 VMs share a core.
 
+**Several VMs sharing a core.** Today each VM has a core of its own, so a
+board runs at most as many VMs as it has cores (less the one Möbius uses).
+The goal is that several VMs can run on the same core, taking turns: the
+NOVA microhypervisor's scheduler runs them by priority, and VMs of the same
+priority share the core in time slices of the budget the configuration
+gives each one. A VM that has nothing to do (waiting in WFI) gives the core
+to the others at once. This lets a board run more VMs than it has cores,
+for example several small FreeRTOS VMs on one core.
+
 **Use all of the board's RAM.** Today a configuration uses part of the RAM
 (for example the first 2 GiB on a Pi 5). The goal is that VMs can use all
 the RAM the board has, including RAM above 4 GiB (the ZCU102's second DDR
@@ -173,6 +186,16 @@ ways, likely both in time:
 - **a virtual disk (virtio-blk):** Möbius gives each VM its own partition
   as a disk, so several VMs can each have a root file system on the same
   card.
+
+**Docker (containers) in a Linux VM.** Run Docker, or another container
+engine such as Podman, inside a Linux VM, so applications can be shipped
+and updated as container images while the VM keeps them apart from the
+rest of the system. The guest kernel needs the container options
+(namespaces, cgroups, overlayfs, bridge networking and netfilter), and the
+root file system needs the engine (Buildroot has `docker-engine`). The
+images and their data need room, so this comes with the large root file
+system on SD card or eMMC; containers reach other VMs and the outside
+through the VM's network adapters.
 
 **Pass-through** gives one VM a real device: the device's registers are
 mapped into that VM, and its interrupts go to that VM. The VM's own driver

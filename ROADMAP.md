@@ -18,6 +18,8 @@ A box is ticked when the feature has run on that board, not just built.
 | virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ |
 | Virtual network adapters (virtio-net) between VMs | ✅ | ✅ | ✅ |
 | Virtual network adapters to the board's network | ⬜ | ⬜ | ⬜ |
+| **CPUs** | | | |
+| VMs with more than one core | ⬜ | ⬜ | ⬜ |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
 | **Storage** | | | |
@@ -146,6 +148,14 @@ that also reaches the board's own Ethernet port, so VMs can talk to other
 machines. One VM owns the real network adapter (see "Network adapter"
 pass-through below) and forwards between it and the virtual network, as a
 bridge, router or firewall, so the other VMs never touch the hardware.
+
+**VMs with more than one core.** Today each VM runs on one physical core.
+The goal is that a VM can have several cores (for example a Linux VM on
+two or three of the four), each running one of its virtual CPUs, while
+other VMs keep their own cores. Linux in the VM starts its other CPUs the
+usual way (PSCI), and its CPUs send each other interrupts through the
+virtual GIC. The configuration says which cores each VM gets, and no two
+VMs share a core.
 
 **Use all of the board's RAM.** Today a configuration uses part of the RAM
 (for example the first 2 GiB on a Pi 5). The goal is that VMs can use all

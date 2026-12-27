@@ -20,7 +20,7 @@ A box is ticked when the feature has run on that board, not just built.
 | Virtual network adapters to the board's network | ⬜ | ⬜ | ⬜ |
 | **CPUs** | | | |
 | VMs with more than one core | ⬜ | ⬜ | ⬜ |
-| Several VMs sharing a core | ⬜ | ⬜ | ⬜ |
+| Several VMs sharing a core | ✅ | ✅ | ✅ |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
 | **Storage** | | | |
@@ -158,17 +158,18 @@ The goal is that a VM can have several cores (for example a Linux VM on
 two or three of the four), each running one of its virtual CPUs, while
 other VMs keep their own cores. Linux in the VM starts its other CPUs the
 usual way (PSCI), and its CPUs send each other interrupts through the
-virtual GIC. The configuration says which cores each VM gets, and no two
-VMs share a core.
+virtual GIC. The configuration says which cores each VM gets.
 
-**Several VMs sharing a core.** Today each VM has a core of its own, so a
-board runs at most as many VMs as it has cores (less the one Möbius uses).
-The goal is that several VMs can run on the same core, taking turns: the
-NOVA microhypervisor's scheduler runs them by priority, and VMs of the same
-priority share the core in time slices of the budget the configuration
-gives each one. A VM that has nothing to do (waiting in WFI) gives the core
-to the others at once. This lets a board run more VMs than it has cores,
-for example several small FreeRTOS VMs on one core.
+**Several VMs sharing a core.** Done on all three boards; it comes with
+the next release after 0.2.0 (`examples/<board>-shared-core.toml`).
+Before, each VM had a core of its own, so a board ran at most as many VMs
+as it has cores (less the one Möbius uses). Now several VMs can run on the
+same core, taking turns: the NOVA microhypervisor's scheduler runs them by
+priority, and VMs of the same priority share the core in time slices of
+the budget the configuration gives each one. A VM that has nothing to do
+(waiting in WFI) gives the core to the others at once. This lets a board
+run more VMs than it has cores, for example several small FreeRTOS VMs on
+one core.
 
 **Use all of the board's RAM.** Today a configuration uses part of the RAM
 (for example the first 2 GiB on a Pi 5). The goal is that VMs can use all

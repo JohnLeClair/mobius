@@ -50,7 +50,8 @@ What the root task logs:
 These messages go to the board's first UART (on these boards, the usual
 console): the console UART itself comes from the DTB.
 
-What the root task checks, besides the format: the board; one VM per core;
+What the root task checks, besides the format: the board; cores in range
+(several VMs may share one);
 priority 1..126 and budget 1..65535 ms; RAM 2 MiB aligned, at least 2 MiB
 and below 4 GiB; image, VMM and ring areas 4 KiB aligned (the rings at most
 64 KiB); console and virtio pages aligned, virtio interrupt 32..95; guest
@@ -110,6 +111,13 @@ One subnode per UART of the board, named after it (`uart0`, `uart10`, ...):
 |---|---|---|
 | `gicv` | 2 × 64-bit | the GIC virtual CPU interface: page 0, page 1 |
 
+### `/iommu` (only if the SoC has one: `[iommu]` in its `soc.toml`)
+
+| Property | Type | Meaning |
+|---|---|---|
+| `type` | string | `"smmu-v2"` (an Arm SMMU-500 or the like, which NOVA drives) |
+| `mmio` | 64-bit | its registers, physical |
+
 ### `/cpu-id-regs`
 
 The CPU ID registers a guest reads (`[cpu.id_regs]` of the SoC and board),
@@ -155,6 +163,18 @@ subnodes of its node, after its properties: `vnic0`, `vnic1` (at most 2):
 | `mmio` | 64-bit | its virtio-mmio page, guest-physical |
 | `irq` | 32-bit | its interrupt (INTID) |
 | `net-rings` | 2 × 64-bit | its net ring area: base, size (shared with the root task) |
+
+The **devices it owns** (pass-through, [passthrough-plan.md](passthrough-plan.md))
+are subnodes too, after the network adapters: `dev0`, `dev1`, ... (at most 8).
+Each is mapped into the VM at its own address:
+
+| Property | Type | Meaning |
+|---|---|---|
+| `dev-name` | string | its name in the board's catalogue (`[device.<name>]`) |
+| `mmio` | 2 × 64-bit, 1-4 times | its register ranges: base, size (whole 4 KiB pages, below 4 GiB) |
+| `intids` | 32-bit, 0-4 times | optional: its interrupts (SPI INTIDs) |
+| `dma` | empty | present: the device does DMA. Without a stream, the VM's RAM is identity mapped |
+| `stream` | 3 × 32-bit | optional (only with `/iommu`): its stream ID, the SMMU stream match group it takes, and its VM's context bank. The VMM puts the device in the VM's DMA space |
 
 ### `/vnets` (only if there are virtual networks)
 

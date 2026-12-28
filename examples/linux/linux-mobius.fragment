@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # Kernel options a Mobius Linux VM needs, as a Linux kernel config fragment.
 # All are built in (=y): they are needed before any module can be loaded.
 #

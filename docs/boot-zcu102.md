@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # Booting Mobius on the Xilinx ZCU102
 
 The ZCU102 boots from its SD card like this:

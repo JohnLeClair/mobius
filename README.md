@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # Möbius SDK
 
 Möbius is a hypervisor for Arm boards, built on the

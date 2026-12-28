@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 John LeClair */
 /*
  * Mobius boot parameter block: what the boot shim (start of mobius.bin) needs to
  * know about one configuration, before anything can read the configuration

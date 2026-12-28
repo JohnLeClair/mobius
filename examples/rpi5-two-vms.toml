@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # -----------------------------------------------------------------------------
 # Example: two FreeRTOS VMs, one per core -- Raspberry Pi 5 Model B (any RAM size)
 #

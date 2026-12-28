@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 John LeClair
 """
 novacfg.py - validate a NOVA/FreeRTOS partition TOML file and generate build inputs.
 

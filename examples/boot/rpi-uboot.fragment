@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # U-Boot config fragment for Mobius on the Raspberry Pi 4B and 5
 # (U-Boot's rpi_4 and rpi_arm64 defconfigs). See docs/boot-raspberry-pi.md.
 #

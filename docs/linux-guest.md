@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # Building a Linux guest for Mobius with Buildroot
 
 This guide builds a Linux kernel and a root file system for a Mobius Linux

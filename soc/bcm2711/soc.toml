@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # -----------------------------------------------------------------------------
 # Broadcom BCM2711 (Raspberry Pi 4 Model B, Compute Module 4): 4x Cortex-A72,
 # GIC-400, PL011 UARTs.

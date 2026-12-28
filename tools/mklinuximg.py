@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 John LeClair
 """
 mklinuximg.py - build a Mobius Linux VM image: kernel Image + device tree
 (+ initramfs) in a version 2 guest image header.

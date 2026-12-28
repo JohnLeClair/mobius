@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 John LeClair
 """
 mobius-build - make a Mobius boot image (a U-Boot FIT) from a configuration,
 your guest OS images and a Mobius release archive for your board.

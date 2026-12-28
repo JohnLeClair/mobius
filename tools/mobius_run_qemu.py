@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 John LeClair
 """
 mobius-run-qemu - run a Mobius boot image (from mobius-build) in QEMU.
 

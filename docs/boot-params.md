@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # The Möbius boot parameter block
 
 The boot shim (the start of `mobius.bin`) runs first, before NOVA and before anything

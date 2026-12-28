@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # Möbius roadmap
 
 Features planned for Möbius, and where each one is done, board by board.
@@ -17,7 +18,7 @@ A box is ticked when the feature has run on that board, not just built.
 | virtio-console | ✅ | ✅ | ✅ |
 | virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ |
 | Virtual network adapters (virtio-net) between VMs | ✅ | ✅ | ✅ |
-| Virtual network adapters to the board's network | ⬜ | ⬜ | ⬜ |
+| Virtual network adapters to the board's network | ✅ | ✅ | ⬜ ¹ |
 | **CPUs** | | | |
 | VMs with more than one core | ⬜ | ⬜ | ⬜ |
 | Several VMs sharing a core | ✅ | ✅ | ✅ |
@@ -152,6 +153,10 @@ that also reaches the board's own Ethernet port, so VMs can talk to other
 machines. One VM owns the real network adapter (see "Network adapter"
 pass-through below) and forwards between it and the virtual network, as a
 bridge, router or firewall, so the other VMs never touch the hardware.
+Done on the Zynq UltraScale+ (the ZCU102) and the Raspberry Pi 4B, in
+release 0.2.0: a gateway VM owns the Ethernet controller, and Linux in it
+routes for the others (docs/passthrough.md, `examples/zcu102-gateway.toml`,
+`examples/rpi4b-gateway.toml`).
 
 **VMs with more than one core.** Today each VM runs on one physical core.
 The goal is that a VM can have several cores (for example a Linux VM on

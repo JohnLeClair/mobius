@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 John LeClair */
 /*
  * Mobius VM info block: what the VMM tells a guest about its VM at start-up.
  *

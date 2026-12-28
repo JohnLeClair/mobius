@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 John LeClair
 """
 mkguestimg.py - wrap a guest's flat binary in a Mobius guest image header.
 

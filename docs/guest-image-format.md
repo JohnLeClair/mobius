@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # Möbius guest image format
 
 What a guest image must look like for Möbius to load it, and the state a

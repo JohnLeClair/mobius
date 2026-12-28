@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 """
 minitoml.py - small, strict TOML reader for configuration files.
 

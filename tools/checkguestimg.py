@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 John LeClair
 """
 checkguestimg.py - check a prebuilt Mobius guest image against its VM, and
 copy it into the build.

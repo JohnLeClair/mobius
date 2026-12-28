@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 Möbius 0.1.0, the first release: prebuilt Möbius for three boards, to use with `mobius-build` from this repository.
 
 ## Files (in this folder, `releases/v0.1.0/`)

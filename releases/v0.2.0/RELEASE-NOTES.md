@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 Möbius 0.2.0: device pass-through. Prebuilt Möbius for three boards, to use with `mobius-build` from this repository.
 
 ## Files (in this folder, `releases/v0.2.0/`)

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 John LeClair
 """
 setbootparams.py - make a configuration's mobius.bin from a board's shim.bin.
 

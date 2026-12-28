@@ -1,3 +1,4 @@
+// Copyright (c) 2026 John LeClair
 the_ROM_image:
 {
   [bootloader, destination_cpu=a53-0] fsbl.elf

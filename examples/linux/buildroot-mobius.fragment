@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # Buildroot settings for a Mobius Linux VM, on top of the board's stock
 # Buildroot defconfig (zynqmp_zcu102_defconfig, raspberrypi4_64_defconfig,
 # raspberrypi5_defconfig). docs/linux-guest.md lists where each one is in

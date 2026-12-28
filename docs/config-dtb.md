@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # The Möbius configuration DTB
 
 The configuration DTB is the system's configuration (its VMs, UARTs, GIC

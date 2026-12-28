@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # Booting Mobius on a Raspberry Pi 4B or 5
 
 This guide makes the SD card that boots a Mobius image (`.itb`, from

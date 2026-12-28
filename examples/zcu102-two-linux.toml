@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # -----------------------------------------------------------------------------
 # Example: a FreeRTOS VM and two Linux VMs, one VM per core -- Xilinx ZCU102 (Zynq UltraScale+ MPSoC)
 #

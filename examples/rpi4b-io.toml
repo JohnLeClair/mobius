@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # -----------------------------------------------------------------------------
 # Example: a FreeRTOS VM and a Linux VM that owns the Pi's GPIO, I2C1 and SPI0
 # (pass-through, docs/passthrough.md) -- Raspberry Pi 4 Model B (4 GB)

@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 John LeClair */
 /*
  * The Mobius virtual platform, GICv2 flavour: the guest-physical addresses
  * of what the VMM emulates or maps for a VM. The same on every board with a

@@ -1,3 +1,4 @@
+<!-- Copyright (c) 2026 John LeClair -->
 # Device pass-through
 
 A VM can **own** one of the board's devices: a GPIO block, an I2C or SPI

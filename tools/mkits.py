@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 John LeClair
 """
 mkits.py - write the U-Boot FIT source (.its) for one Mobius build.
 

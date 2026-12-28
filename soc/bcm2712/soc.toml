@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # -----------------------------------------------------------------------------
 # Broadcom BCM2712 (Raspberry Pi 5, Compute Module 5): 4x Cortex-A76, GIC-400,
 # PL011 debug UART.

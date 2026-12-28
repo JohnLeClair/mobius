@@ -1,3 +1,4 @@
+# Copyright (c) 2026 John LeClair
 # -----------------------------------------------------------------------------
 # Example: a FreeRTOS VM and two Linux VMs on a virtual network, the first one a
 # gateway that owns the ZCU102's Ethernet (GEM3; pass-through with DMA,

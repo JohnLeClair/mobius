@@ -71,6 +71,16 @@ linux0# echo hello | socat - VSOCK-CONNECT:4:5000
 `examples/rpi4b-two-linux.toml` and `examples/rpi5-two-linux.toml` are the
 same system on the Raspberry Pis.
 
+## A real-world example
+
+[**Using Möbius: a real-world example and tutorial**](docs/using-mobius.pdf)
+(PDF) walks through a complete system on one Raspberry Pi 4B: a firewall VM
+on the radio link, NASA cFS behind it, and a FreeRTOS sensor VM, each on its
+own core. It explains why that design saves size, weight, power and cost and
+keeps the parts apart, then builds it step by step: the project folder, the
+configuration file, the root file systems with Buildroot, cFS with the
+Buildroot SDK, and the connection to OpenC3 COSMOS.
+
 ## Your own project
 
 Put your configuration and your guest images in a folder of your own:
@@ -165,7 +175,10 @@ What comes next (using all of the RAM, more pass-through) is in
   devices, the VM info block) and the boot parameter block.
 - `docs/`: the formats (guest images, the configuration DTB, the boot
   parameter block), how to build a Linux guest, device pass-through
-  (`docs/passthrough.md`), and how to boot each board.
+  (`docs/passthrough.md`), how to boot each board, and **Using Möbius: a
+  real-world example and tutorial** ([`docs/using-mobius.pdf`](docs/using-mobius.pdf)):
+  a firewall VM, NASA cFS and a FreeRTOS sensor VM on one Raspberry Pi 4B,
+  connected to OpenC3 COSMOS.
 - `examples/`: configurations to start from, two example FreeRTOS guest
   images, a ZCU102 `BOOT.BIN` (`examples/images/zcu102/`), the kernel and
   Buildroot settings for Linux guests (`examples/linux/`), and the U-Boot

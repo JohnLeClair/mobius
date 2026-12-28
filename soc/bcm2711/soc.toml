@@ -67,3 +67,63 @@ ID_AA64ISAR1_EL1 = 0
 ID_AA64MMFR0_EL1 = 0x0000_0000_0000_1124  # 44-bit PA, 16-bit ASID, mixed endian, 4K + 64K granules (verify)
 ID_AA64MMFR1_EL1 = 0
 ID_AA64MMFR2_EL1 = 0
+
+# Devices a VM can own (pass-through: docs/passthrough.md). A VM names
+# them in its devices = [...]; their register pages are mapped into it at the
+# same address, and their interrupts go to it with the same INTID.
+#   reg         [[base, size], ...] physical register ranges (4 KiB pages)
+#   interrupts  [INTID, ...]: GIC SPI + 32
+#   compatible  the Linux driver's compatible strings (for the VM's device tree)
+#   clocks      [["name", rate], ...]: its clocks, fixed-clock nodes in the VM's device tree
+#   dt          other device tree properties: true (empty), a number, a string, [numbers]
+# The I2C and SPI controllers run from the core clock, which a VM can't
+# change: config.txt pins it at 500 MHz (core_freq=500, core_freq_min=500).
+# Their pins get their function at boot from config.txt too (gpio=2-3=a0 for
+# I2C1, gpio=7-11=a0 for SPI0), so a VM that owns I2C or SPI doesn't need the
+# GPIO block. The VM that owns gpio controls every pin's function, the
+# console UART's GPIO 14/15 included: its Linux leaves them alone unless told.
+# From Linux's bcm2711.dtsi / bcm283x.dtsi (ARM address = 0xFE00_0000 + the
+# VideoCore address - 0x7E00_0000). Devices that share an interrupt or a
+# register page must go to the same VM (novacfg checks it): all I2C
+# controllers share INTID 149, all SPI controllers INTID 150, and i2c0 / spi0
+# share their page with i2c3-6 / spi3-6.
+[device.gpio]
+reg        = [[0xFE20_0000, 0x1000]]
+interrupts = [145, 146, 147, 148]    # SPIs 113-116: the GPIO banks
+compatible = ["brcm,bcm2711-gpio"]
+dt         = { "gpio-controller" = true, "#gpio-cells" = 2, "interrupt-controller" = true, "#interrupt-cells" = 2 }
+
+[device.i2c0]                        # GPIO 0/1 (the HAT EEPROM); its page also holds i2c3-6
+reg        = [[0xFE20_5000, 0x1000]]
+interrupts = [149]                   # SPI 117, shared by all I2C controllers
+compatible = ["brcm,bcm2835-i2c"]
+clocks     = [["", 500_000_000]]     # the core clock (config.txt: core_freq=500, core_freq_min=500)
+dt         = { "#address-cells" = 1, "#size-cells" = 0, "clock-frequency" = 100_000 }
+
+[device.i2c1]                        # header pins 3 (SDA) and 5 (SCL)
+reg        = [[0xFE80_4000, 0x1000]]
+interrupts = [149]                   # SPI 117, shared by all I2C controllers
+compatible = ["brcm,bcm2835-i2c"]
+clocks     = [["", 500_000_000]]     # the core clock (config.txt: core_freq=500, core_freq_min=500)
+dt         = { "#address-cells" = 1, "#size-cells" = 0, "clock-frequency" = 100_000 }
+
+[device.spi0]                        # header pins 19, 21, 23, 24, 26; its page also holds spi3-6
+reg        = [[0xFE20_4000, 0x1000]]
+interrupts = [150]                   # SPI 118, shared by all SPI controllers
+compatible = ["brcm,bcm2835-spi"]
+clocks     = [["", 500_000_000]]     # the core clock (config.txt: core_freq=500, core_freq_min=500)
+dt         = { "#address-cells" = 1, "#size-cells" = 0 }
+
+# The Ethernet controller (pass-through with DMA: docs/passthrough.md
+# step 5). dma = true: it reads and writes memory itself, and the BCM2711 has
+# no IOMMU in front of it, so its VM's RAM must be identity mapped
+# (memory.guest_base = phys_base) and the VM trusted as much as Mobius: the
+# controller can reach all memory. Its MDIO bus and PHY are given by the
+# VM's devices entry ({ name = "genet", dts = "..." }).
+[device.genet]
+node       = "ethernet"              # its device tree node name
+reg        = [[0xFD58_0000, 0x10000]]
+interrupts = [189, 190]              # SPIs 157, 158
+compatible = ["brcm,bcm2711-genet-v5"]
+dma        = true
+dt         = { "#address-cells" = 1, "#size-cells" = 1 }

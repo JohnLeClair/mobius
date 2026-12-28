@@ -23,6 +23,17 @@ gicv_page1 = 0xF907_0000             # its second 4 KiB page (ZynqMP aliases GIC
 # Physical UARTs (Cadence, uart_cdns.c): register page and RX interrupt (GIC INTID,
 # level-triggered). Names are what configs use: vmm.console, debug.gdb, ...
 # A board adds its QEMU -serial index (qemu_serial) to the ones it brings out.
+# The IOMMU: an Arm SMMU-500 (SMMUv2), which NOVA drives (its board file names
+# it too). A device with dma = true and a stream ID gets the VM's own DMA space:
+# the device can reach only that VM's RAM, at its guest addresses, so the RAM
+# needn't be identity mapped (docs/passthrough.md). A VM's devices
+# share one context bank; each device takes one stream match group.
+[iommu]
+type          = "smmu-v2"
+phys          = 0xFD80_0000
+stream_groups = 48                   # SMMU_IDR0.NUMSMRG
+contexts      = 16                   # SMMU_IDR1.NUMCB
+
 [uart.uart0]
 phys  = 0xFF00_0000
 intid = 53                           # SPI 21
@@ -48,3 +59,70 @@ ID_AA64ISAR1_EL1 = 0
 ID_AA64MMFR0_EL1 = 0x0000_0000_0000_1122  # 40-bit PA, 16-bit ASID, mixed endian, 4K + 64K granules
 ID_AA64MMFR1_EL1 = 0
 ID_AA64MMFR2_EL1 = 0
+
+# Devices a VM can own (pass-through: docs/passthrough.md). A VM names
+# them in its devices = [...]; their register pages are mapped into it at the
+# same address, and their interrupts go to it with the same INTID.
+#   reg         [[base, size], ...] physical register ranges (4 KiB pages)
+#   interrupts  [INTID, ...]: GIC SPI + 32
+#   compatible  the Linux driver's compatible strings (for the VM's device tree)
+#   clocks      [["name", rate], ...]: its clocks, fixed-clock nodes in the VM's device tree
+#               (a VM can't change clocks: they are what the boot firmware set)
+#   dt          other device tree properties: true (empty), a number, a string, [numbers]
+# From the ZynqMP TRM (UG1085) and Linux's zynqmp.dtsi. The clock rates are
+# those of AMD's Vitis ZCU102 base platform (its FSBL sets them up), whose
+# design enables the PS GPIO and I2C0/I2C1 (MIO 14-17) but not SPI0/SPI1: a
+# device must be enabled in the board's hardware design (the FSBL takes it
+# out of reset and sets its clock and pins) before a VM can use it.
+[device.gpio]                        # PS GPIO (MIO and EMIO pins)
+reg        = [[0xFF0A_0000, 0x1000]]
+interrupts = [48]                    # SPI 16
+compatible = ["xlnx,zynqmp-gpio-1.0"]
+clocks     = [["", 100_000_000]]     # LPD_LSBUS
+dt         = { "gpio-controller" = true, "#gpio-cells" = 2, "interrupt-controller" = true, "#interrupt-cells" = 2 }
+
+[device.i2c0]
+reg        = [[0xFF02_0000, 0x1000]]
+interrupts = [49]                    # SPI 17
+compatible = ["cdns,i2c-r1p14"]
+clocks     = [["", 100_000_000]]     # I2C0_REF
+dt         = { "#address-cells" = 1, "#size-cells" = 0, "clock-frequency" = 400_000 }
+
+[device.i2c1]
+reg        = [[0xFF03_0000, 0x1000]]
+interrupts = [50]                    # SPI 18
+compatible = ["cdns,i2c-r1p14"]
+clocks     = [["", 100_000_000]]     # I2C1_REF
+dt         = { "#address-cells" = 1, "#size-cells" = 0, "clock-frequency" = 400_000 }
+
+[device.spi0]
+reg        = [[0xFF04_0000, 0x1000]]
+interrupts = [51]                    # SPI 19
+compatible = ["cdns,spi-r1p6"]
+clocks     = [["ref_clk", 214_000_000], ["pclk", 100_000_000]]   # SPIn_REF, LPD_LSBUS
+dt         = { "num-cs" = 1, "#address-cells" = 1, "#size-cells" = 0 }
+
+[device.spi1]
+reg        = [[0xFF05_0000, 0x1000]]
+interrupts = [52]                    # SPI 20
+compatible = ["cdns,spi-r1p6"]
+clocks     = [["ref_clk", 214_000_000], ["pclk", 100_000_000]]   # SPIn_REF, LPD_LSBUS
+dt         = { "num-cs" = 1, "#address-cells" = 1, "#size-cells" = 0 }
+
+# The Ethernet controller on the ZCU102's RJ45 (pass-through with DMA:
+# docs/passthrough.md). dma = true: it reads and writes memory
+# itself. On the board the SMMU confines it to its VM's RAM (stream below). In
+# QEMU, whose ZCU102 has no SMMU, its VM's RAM must be identity mapped
+# (memory.guest_base = phys_base) and the VM trusted as much as Mobius. Its
+# two queues share SPI 63. The PHY (on its MDIO bus) is board-specific: the
+# VM's devices entry gives it ({ name = "gem3", dts = "..." }).
+[device.gem3]
+node       = "ethernet"              # its device tree node name
+reg        = [[0xFF0E_0000, 0x1000]]
+interrupts = [95, 95]                # SPI 63, for queue 0 and queue 1
+compatible = ["xlnx,zynqmp-gem", "cdns,gem"]
+clocks     = [["pclk", 100_000_000], ["hclk", 125_000_000], ["tx_clk", 125_000_000],
+              ["rx_clk", 125_000_000], ["tsu_clk", 250_000_000]]   # LPD_LSBUS, GEM3_REF, GEM_TSU
+dma        = true
+stream     = 0x877                  # its SMMU stream ID (TBU 2, GEM3)
+dt         = { "#address-cells" = 1, "#size-cells" = 0 }

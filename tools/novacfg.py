@@ -197,7 +197,7 @@ def load_vm(vm, where, idx, image_default, guest_uart_default):
                               f"(github.com/JohnLeClair/mobius-guests, make guests), with their own settings; "
                               f"give the VM image = \"$MOBIUS_GUESTS/.../<app>.img\" instead")
     known(vm, where, ("name", "cpu", "priority", "budget_ms", "os", "image", "image_addr", "image_size", "memory",
-                      "console", "linux", "vsock", "vnic"))
+                      "console", "linux", "vsock", "vnic", "devices"))
     v = {}
     v["name"] = string(need(vm, "name", where), f"{where}.name")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,23}", v["name"]):
@@ -248,6 +248,24 @@ def load_vm(vm, where, idx, image_default, guest_uart_default):
         raise ConfigError(f"{where}.vsock.peers must be a list of VM names, e.g. [\"linux0\"]")
     v["vsock_peer_names"] = peers
     v["vsock_peers"] = 0
+
+    # Devices it owns (pass-through, docs/passthrough.md): names from the board's catalog; checked in validate()
+    # An entry is a name, or { name = "...", dts = "..." }: dts is device tree source added inside the
+    # device's node in a Linux VM's device tree, for the chips on its bus (an SPI or I2C device)
+    devs = vm.get("devices", [])
+    if not isinstance(devs, list):
+        raise ConfigError(f"{where}.devices must be a list of device names, like [\"spi0\"]")
+    v["device_names"], v["device_dts"] = [], {}
+    for k, dv in enumerate(devs):
+        if isinstance(dv, dict):
+            known(dv, f"{where}.devices[{k}]", ("name", "dts"))
+            name = string(need(dv, "name", f"{where}.devices[{k}]"), f"{where}.devices[{k}].name")
+            v["device_dts"][name] = string(dv.get("dts", ""), f"{where}.devices[{k}].dts")
+        elif isinstance(dv, str):
+            name = dv
+        else:
+            raise ConfigError(f"{where}.devices[{k}]: a device name, or {{ name = \"...\", dts = \"...\" }}")
+        v["device_names"].append(name)
 
     # Network adapters (docs/virtio-net-plan.md): [[vm.vnic]], each on a [[vnet]]; checked in validate()
     nics = vm.get("vnic", [])
@@ -320,6 +338,8 @@ def linux_dts(c, v):
 		dma-coherent;
 	}};
 """
+    for d in v.get("devices", []):
+        vsock_node += "\n" + device_dts(d)
     bootargs = f"console=hvc0 earlycon=cdns,{v['con_gpa']:#x} rdinit=/init"
     if v["vnics"] and v["vnics"][0].get("ipv4_iface"):
         ifc = v["vnics"][0]["ipv4_iface"]
@@ -416,8 +436,135 @@ def load_soc(name, w):
         raise ConfigError(f"{w}: board.soc '{name}': no soc/{name}/soc.toml (available: {', '.join(avail) or 'none'})")
     with open(p, "rb") as f:
         st = tomllib.load(f)
-    known(st, f"soc/{name}/soc.toml", ("soc", "gic", "uart", "cpu"))
+    known(st, f"soc/{name}/soc.toml", ("soc", "gic", "uart", "cpu", "device", "iommu"))
     return st
+
+
+def load_iommu(t, w):
+    """The SoC's IOMMU ([iommu]), which confines a DMA device to its VM's RAM; None if it has none"""
+    if t is None:
+        return None
+    iw = f"{w} [iommu]"
+    if not isinstance(t, dict):
+        raise ConfigError(f"{iw} must be a table")
+    known(t, iw, ("type", "phys", "stream_groups", "contexts"))
+    kind = string(need(t, "type", iw), f"{iw} type")
+    if kind not in IOMMU_TYPES:
+        raise ConfigError(f"{iw}: type '{kind}': Mobius drives {', '.join(IOMMU_TYPES)} (through NOVA)")
+    return {"type": kind, "phys": addr(need(t, "phys", iw), f"{iw} phys"),
+            "stream_groups": integer(need(t, "stream_groups", iw), f"{iw} stream_groups"),
+            "contexts": integer(need(t, "contexts", iw), f"{iw} contexts")}
+
+
+IOMMU_TYPES = ("smmu-v2",)       # NOVA's smmu_v2 (Arm SMMU-500 and the like)
+DEV_MAX_REGS = 4                 # per device: register ranges (vmm/config_dtb.h CONFIG_DEV_MAX_REGS)
+DEV_MAX_INTIDS = 4               # and interrupts (CONFIG_DEV_MAX_INTIDS)
+VM_MAX_DEVS = 8                  # devices per VM (CONFIG_MAX_DEVS)
+
+
+def load_devices(devs, w):
+    """The board's device catalog, [device.<name>] tables (docs/passthrough.md)"""
+    out = {}
+    for name, d in devs.items():
+        dw = f"{w} [device.{name}]"
+        if not isinstance(d, dict):
+            raise ConfigError(f"{dw} must be a table")
+        if not re.fullmatch(r"[a-z][a-z0-9_-]*", name) or len(name) > 31:
+            raise ConfigError(f"{dw}: a device name is lower-case letters, digits, '-' and '_', at most 31 long")
+        known(d, dw, ("reg", "interrupts", "compatible", "clocks", "dt", "dma", "stream", "node"))
+        regs = need(d, "reg", dw)
+        if not isinstance(regs, list) or not regs or not all(isinstance(r, list) and len(r) == 2 for r in regs):
+            raise ConfigError(f"{dw}: reg must be [[base, size], ...]")
+        if len(regs) > DEV_MAX_REGS:
+            raise ConfigError(f"{dw}: at most {DEV_MAX_REGS} register ranges")
+        reg = []
+        for base, sz in regs:
+            base, sz = addr(base, f"{dw} reg base"), size(sz, f"{dw} reg size")
+            if base % 4096 or sz % 4096 or not sz:
+                raise ConfigError(f"{dw}: reg [{base:#x}, {sz:#x}] must be whole 4 KiB pages "
+                                  "(a VM gets whole pages: give the page that holds the registers)")
+            if base + sz > 1 << 32:
+                raise ConfigError(f"{dw}: reg [{base:#x}, {sz:#x}] must lie below 4 GiB "
+                                  "(guest page tables cover a 32-bit space)")
+            reg.append((base, sz))
+        ints = d.get("interrupts", [])
+        if not isinstance(ints, list) or len(ints) > DEV_MAX_INTIDS:
+            raise ConfigError(f"{dw}: interrupts must be a list of at most {DEV_MAX_INTIDS} INTIDs")
+        intids = [integer(i, f"{dw} interrupts") for i in ints]
+        for i in intids:
+            if not 32 <= i < 1020:
+                raise ConfigError(f"{dw}: interrupt {i} is not an SPI INTID (32..1019)")
+        comp = d.get("compatible", [])
+        if not isinstance(comp, list) or not all(isinstance(s, str) for s in comp):
+            raise ConfigError(f"{dw}: compatible must be a list of strings")
+        clocks = d.get("clocks", [])
+        if not isinstance(clocks, list) or not all(isinstance(k, list) and len(k) == 2 and isinstance(k[0], str)
+                                                   for k in clocks):
+            raise ConfigError(f"{dw}: clocks must be [[\"name\", rate in Hz], ...]")
+        clocks = [(k[0], integer(k[1], f"{dw} clocks")) for k in clocks]
+        stream = d.get("stream")
+        if stream is not None:
+            stream = integer(stream, f"{dw} stream")
+            if not 0 <= stream < 1 << 16:
+                raise ConfigError(f"{dw}: stream {stream:#x} is not a 16-bit IOMMU stream ID")
+            if not d.get("dma"):
+                raise ConfigError(f"{dw}: stream is the IOMMU stream ID of a device that does DMA: set dma = true too")
+        dt = d.get("dt", {})
+        if not isinstance(dt, dict):
+            raise ConfigError(f"{dw}: dt must be a table of device tree properties")
+        for pk, pv in dt.items():
+            if not (isinstance(pv, (bool, int, str)) or (isinstance(pv, list) and all(isinstance(x, int) for x in pv))):
+                raise ConfigError(f"{dw}: dt.{pk}: a number, a string, a list of numbers or true")
+        out[name] = {"name": name, "reg": reg, "intids": intids, "compatible": comp, "clocks": clocks, "dt": dt,
+                     "dma": boolean(d.get("dma", False), f"{dw} dma"),
+                     "stream": stream,
+                     "node": string(d.get("node", name.split("-")[0].rstrip("0123456789") or "device"), f"{dw} node")}
+    return out
+
+
+def dt_value(v):
+    """A device tree property value from a TOML value: true -> empty, int -> <n>, str -> "s", [ints] -> <a b>"""
+    if v is True:
+        return None
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, int):
+        return f"<{v:#x}>"
+    if isinstance(v, str):
+        return f'"{v}"'
+    return "<" + " ".join(f"{x:#x}" for x in v) + ">"
+
+
+def device_dts(d):
+    """A passed-through device's node (and its fixed clocks) for a Linux VM's device tree"""
+    label = re.sub(r"[^a-z0-9_]", "_", d["name"])
+    base = d["reg"][0][0]
+    clk = ""
+    for k, (cname, rate) in enumerate(d["clocks"]):
+        clk += (f"\tclk_{label}_{k}: clock-{d['name']}-{k} {{   /* {d['name']}'s {cname or 'clock'}: fixed, set by the boot firmware */\n"
+                f'\t\tcompatible = "fixed-clock";\n\t\t#clock-cells = <0>;\n'
+                f"\t\tclock-frequency = <{rate}>;\n\t}};\n\n")
+    node = f"\t{label}: {d['node']}@{base:x} {{   /* passed through */\n"
+    if d["compatible"]:
+        node += "\t\tcompatible = " + ", ".join(f'"{s}"' for s in d["compatible"]) + ";\n"
+    node += "\t\treg = <" + " ".join(f"{b >> 32:#x} {b & 0xffffffff:#x} {s >> 32:#x} {s & 0xffffffff:#x}"
+                                   for b, s in d["reg"]) + ">;\n"
+    if d["intids"]:
+        node += "\t\tinterrupts = " + ", ".join(f"<0 {i - 32} 4>" for i in d["intids"]) + ";\n"
+    if d["clocks"]:
+        node += "\t\tclocks = " + ", ".join(f"<&clk_{label}_{k}>" for k in range(len(d["clocks"]))) + ";\n"
+        if any(n for n, _ in d["clocks"]):
+            node += "\t\tclock-names = " + ", ".join(f'"{n}"' for n, _ in d["clocks"]) + ";\n"
+    for pk, pv in d["dt"].items():
+        val = dt_value(pv)
+        if val is None:
+            node += f"\t\t{pk};\n"
+        elif val is not False:
+            node += f"\t\t{pk} = {val};\n"
+    if d.get("children"):
+        node += "\n" + "".join(f"\t\t{line}\n" if line.strip() else "\n"
+                                for line in d["children"].strip("\n").splitlines())
+    return clk + node + "\t};\n"
 
 
 def load_board(name):
@@ -436,7 +583,7 @@ def load_board(name):
     d, bt = found
     w = f"board/{d}/board.toml"
     try:
-        known(bt, w, ("board", "gic", "uart", "qemu", "cpu"))
+        known(bt, w, ("board", "gic", "uart", "qemu", "cpu", "device"))
         b = table(bt, "board", w, required=True)
         known(b, f"{w} [board]", ("description", "soc", "nova_board", "aliases", "cpus", "cpu", "ram"))
         soc = string(need(b, "soc", w), f"{w} board.soc")
@@ -445,8 +592,8 @@ def load_board(name):
         s = table(st, "soc", sw, required=True)
         known(s, f"{sw} [soc]", ("description", "cpus", "cpu", "gic", "standalone", "uart_driver"))
         # The board's tables on top of the SoC's: e.g. a board adds qemu_serial to a SoC UART
-        hw = merge({k: st[k] for k in ("gic", "uart", "cpu") if k in st},
-                   {k: bt[k] for k in ("gic", "uart", "cpu") if k in bt})
+        hw = merge({k: st[k] for k in ("gic", "uart", "cpu", "device") if k in st},
+                   {k: bt[k] for k in ("gic", "uart", "cpu", "device") if k in bt})
         w = f"{w} + {sw}"
         gen = string(s.get("gic", "gicv2"), f"{sw} soc.gic")
         if gen not in VPLAT:
@@ -465,7 +612,8 @@ def load_board(name):
               "ram": b.get("ram", []),
               "gicv0": addr(need(g, "gicv_page0", w), f"{w} gic.gicv_page0"),
               "gicv1": addr(need(g, "gicv_page1", w), f"{w} gic.gicv_page1"),
-              "guest_uart": VPLAT[gen]["uart"]}
+              "guest_uart": VPLAT[gen]["uart"],
+              "iommu": load_iommu(st.get("iommu"), sw)}
         # In the Mobius sources the driver must exist; the SDK has prebuilt binaries instead
         if os.path.isdir(os.path.join(REPO_ROOT, "drivers")) and \
                 not os.path.isdir(os.path.join(REPO_ROOT, "drivers", "uart", bd["uart_driver"])):
@@ -487,6 +635,7 @@ def load_board(name):
             if rn not in ID_REGS:
                 raise ConfigError(f"{w} cpu.id_regs: unknown register {rn} (known: {', '.join(ID_REGS)})")
             bd["id_regs"].append((rn, integer(rv, f"{w} cpu.id_regs.{rn}")))
+        bd["devices"] = load_devices(table(hw, "device", w), w)
         q = table(bt, "qemu", w)
         known(q, f"{w} [qemu]", ("machine", "memory"))
         bd["qemu_machine"] = string(q.get("machine", ""), f"{w} qemu.machine")
@@ -763,6 +912,7 @@ def validate(c):
                     raise ConfigError(f"{w} and {addrs[key]} both have {iface.ip} on vnet {n['vnet']}")
                 addrs[key] = w
                 n["ipv4_iface"] = iface
+
             n["gpa"] = vp["vnic"] + k * page
             n["irq"] = vp["vnic_irq"] + k
             n["ring_phys"] = c["image_addr"] + VMM_AREA_OFF + i * VMM_AREA + VMM_PROG_MAX + k * NET_RING_AREA
@@ -775,6 +925,83 @@ def validate(c):
         if not users:
             raise ConfigError(f"[[vnet]] '{name}' has no [[vm.vnic]] on it")
     c["vnet_members"] = nets
+
+    # Devices (pass-through, docs/passthrough.md): from the board's catalog, one owner each;
+    # devices that share an interrupt or a register page go to the same VM; a device's pages (mapped
+    # at the same guest address) must not collide with the VM's RAM or virtual devices, with RAM, or
+    # with the UARTs and GIC pages Mobius uses itself
+    cat = c["bd"]["devices"]
+    owner = {}
+    for v in c["vms"]:
+        w = v["where"]
+        v["devices"] = []
+        if len(v["device_names"]) > VM_MAX_DEVS:
+            raise ConfigError(f"{w}: {len(v['device_names'])} devices, at most {VM_MAX_DEVS} per VM")
+        for name in v["device_names"]:
+            if name not in cat:
+                raise ConfigError(f"{w}.devices: board '{c['board']}' has no device '{name}' "
+                                  f"(its devices: {', '.join(cat) or 'none'})")
+            if owner.get(name) == v["name"]:
+                raise ConfigError(f"{w}.devices: device '{name}' is listed twice")
+            if name in owner:
+                raise ConfigError(f"{w}.devices: device '{name}' is also given to vm '{owner[name]}': "
+                                  "a device belongs to one VM")
+            owner[name] = v["name"]
+            if v["device_dts"].get(name) and v["os"] != "linux":
+                raise ConfigError(f"{w}.devices: '{name}' has dts, which only a Linux VM's device tree uses")
+            v["devices"].append(dict(cat[name], children=v["device_dts"].get(name, "")))
+            if cat[name]["dma"] and v["gpa"] != v["phys"] and not (c["bd"]["iommu"] and cat[name]["stream"] is not None):
+                raise ConfigError(f"{w}.devices: '{name}' does DMA, and without an IOMMU it uses physical addresses: "
+                                  f"the VM's RAM must be identity mapped (memory.guest_base = phys_base = {v['phys']:#x}). "
+                                  "The VM can then reach all memory through the device: trust it as much as Mobius")
+    for a_name, a_vm in owner.items():
+        for b_name, b_vm in owner.items():
+            if a_vm == b_vm:
+                continue
+            da, db = cat[a_name], cat[b_name]
+            shared = set(da["intids"]) & set(db["intids"])
+            if shared:
+                raise ConfigError(f"devices '{a_name}' (vm '{a_vm}') and '{b_name}' (vm '{b_vm}') share "
+                                  f"interrupt {min(shared)}: give them to the same VM")
+            for ab, asz in da["reg"]:
+                for bb, bsz in db["reg"]:
+                    if overlap(ab, asz, bb, bsz):
+                        raise ConfigError(f"devices '{a_name}' (vm '{a_vm}') and '{b_name}' (vm '{b_vm}') share "
+                                          f"the register page {max(ab, bb):#x}: give them to the same VM")
+    # The IOMMU: one stream match group per device with a stream ID, one context bank per VM that has one
+    iommu, smg, ctx = c["bd"]["iommu"], 0, 0
+    for v in c["vms"]:
+        streams = [d for d in v["devices"] if d["stream"] is not None]
+        for d in streams:
+            d["smg"], d["ctx"] = smg, ctx
+            smg += 1
+        ctx += bool(streams)
+    if iommu and (smg > iommu["stream_groups"] or ctx > iommu["contexts"]):
+        raise ConfigError(f"the devices with DMA need {smg} IOMMU stream groups and {ctx} contexts; "
+                          f"the SoC has {iommu['stream_groups']} and {iommu['contexts']}")
+    mobius_pages = [(f"UART {u} (vmm.console)", UARTS[u]["phys"] & ~0xFFF, page) for u in {c["vmm_console"]} if u in UARTS]
+    if c["gdb"] in UARTS:
+        mobius_pages.append((f"UART {c['gdb']} (debug.gdb)", UARTS[c["gdb"]]["phys"] & ~0xFFF, page))
+    mobius_pages += [("GICV page 0", c["bd"]["gicv0"], page), ("GICV page 1", c["bd"]["gicv1"], page)]
+    for v in c["vms"]:
+        w = v["where"]
+        guest = [("RAM (memory.guest_base + size)", v["gpa"], v["size"]), ("virtual UART", v["con_gpa"], page),
+                 ("virtio-console", v["virtio_gpa"], page), ("vGICD", GUEST_GICD, 0x10000), ("vGICC", GUEST_GICC, 0x2000)]
+        if v["vsock_cid"]:
+            guest.append(("virtio-vsock", vp["vsock"], page))
+        guest += [(f"network adapter vnic[{k}]", n["gpa"], page) for k, n in enumerate(v["vnics"])]
+        for d in v["devices"]:
+            for base, sz in d["reg"]:
+                for what, gb, gsz in guest:
+                    if overlap(base, sz, gb, gsz):
+                        raise ConfigError(f"{w}: device '{d['name']}' at {base:#x} collides with the VM's {what} "
+                                          f"at {gb:#x} (a device appears at its own address in the VM)")
+                for what, hb, hsz in mobius_pages:
+                    if overlap(base, sz, hb, hsz):
+                        raise ConfigError(f"{w}: device '{d['name']}' at {base:#x} is the {what}, which Mobius uses")
+                for rb, rsz in c["ram"]:
+                    if overlap(base, sz, rb, rsz):
+                        raise ConfigError(f"{w}: device '{d['name']}' at {base:#x} lies in platform.ram")
 
     # Host-physical layout: nothing may overlap, everything inside RAM
     def in_ram(base, sz):
@@ -926,6 +1153,9 @@ def config_dts(c, src):
         t += (f'\tgdb {{\n\t\tuart = "{c["gdb"]}";\n'
               f'\t\tvm = "{names[c["gdb_vm"]]}";\n\t}};\n\n')
     t += f"\tgic {{\n\t\tgicv = {u64(c['bd']['gicv0'], c['bd']['gicv1'])};   /* GICV page 0, page 1 */\n\t}};\n\n"
+    if c["bd"]["iommu"]:
+        t += (f'\tiommu {{\n\t\ttype = "{c["bd"]["iommu"]["type"]}";\n'
+              f"\t\tmmio = {u64(c['bd']['iommu']['phys'])};\n\t}};\n\n")
     t += "\tcpu-id-regs {\n"
     for n, v in c["bd"]["id_regs"]:
         t += f"\t\t{dt_name(n)} = {u64(v)};\n"
@@ -963,6 +1193,15 @@ def config_dts(c, src):
                   f"\t\t\t\tirq = <{n['irq']}>;\n"
                   f"\t\t\t\tnet-rings = {u64(n['ring_phys'], n['ring_size'])};\n"
                   "\t\t\t};\n")
+        for k, d in enumerate(v["devices"]):
+            t += (f"\t\t\tdev{k} {{\n"
+                  f'\t\t\t\tdev-name = "{d["name"]}";\n'
+                  f"\t\t\t\tmmio = {u64(*[x for r in d['reg'] for x in r])};   /* base, size, ... */\n"
+                  + (f"\t\t\t\tintids = <{' '.join(str(i) for i in d['intids'])}>;\n" if d["intids"] else "")
+                  + ("\t\t\t\tdma;\n" if d["dma"] else "")
+                  + (f"\t\t\t\tstream = <{d['stream']:#x} {d['smg']} {d['ctx']}>;   /* stream ID, SMMU group, context */\n"
+                     if c["bd"]["iommu"] and d["stream"] is not None else "")
+                  + "\t\t\t};\n")
         t += "\t\t};\n"
     t += "\t};\n};\n"
     return t
@@ -999,7 +1238,8 @@ def summary(c):
         print(f"novacfg: VM '{v['name']}': core {v['cpu']}, prio {v['prio']}, {what}, "
               f"RAM {v['size'] // MiB} MiB phys {v['phys']:#x} -> guest {v['gpa']:#x}, image@{v['image_addr']:#x}, "
               f"console {v['con_backend']} (vUART @ {v['con_gpa']:#x})" +
-              (f", vsock CID {v['vsock_cid']}" if v["vsock_cid"] else ""))
+              (f", vsock CID {v['vsock_cid']}" if v["vsock_cid"] else "") +
+              (f", devices {', '.join(d['name'] for d in v['devices'])}" if v["devices"] else ""))
 
 
 def main():

@@ -73,7 +73,7 @@ same system on the Raspberry Pis.
 
 ## A real-world example
 
-[**Using Möbius: A Real-World Example**](docs/using-mobius.pdf) (PDF): a
+[**Using Möbius: A Real-World Example**](docs/Using-Mobius-A-Real-World-Example.pdf) (PDF): a
 secure flight-software platform on one Raspberry Pi 4B. A firewall VM on the
 radio link, NASA cFS behind it, and a FreeRTOS sensor VM, each on its own
 core. It explains why that design saves size, weight, power and cost and
@@ -82,7 +82,7 @@ configuration file, the root file systems with Buildroot, cFS with the
 Buildroot SDK, and the connection to OpenC3 COSMOS. The Raspberry Pi 4B is a
 learning platform, not a secure one: it has no IOMMU (SMMU) to keep devices
 to their own VM's memory. For secure systems, use a board that has one, such
-as the ZCU102.
+as the Xilinx Zynq UltraScale+ based ZCU102.
 
 ## Your own project
 
@@ -179,7 +179,7 @@ What comes next (using all of the RAM, more pass-through) is in
 - `docs/`: the formats (guest images, the configuration DTB, the boot
   parameter block), how to build a Linux guest, device pass-through
   (`docs/passthrough.md`), how to boot each board, and **Using Möbius: A
-  Real-World Example** ([`docs/using-mobius.pdf`](docs/using-mobius.pdf)):
+  Real-World Example** ([`docs/Using-Mobius-A-Real-World-Example.pdf`](docs/Using-Mobius-A-Real-World-Example.pdf)):
   a firewall VM, NASA cFS and a FreeRTOS sensor VM on one Raspberry Pi 4B,
   connected to OpenC3 COSMOS.
 - `examples/`: configurations to start from, two example FreeRTOS guest

@@ -6,7 +6,9 @@ A box is ticked when the feature has run on that board, not just built.
 
 | Mark | Meaning |
 |---|---|
-| ✅ | done: runs on this board |
+| ✅ | done: runs on this board, in a release |
+| 🔜 | done: runs on this board; it comes with the next release |
+| 🟡 | implemented, not yet run on this board (tested only in QEMU, for example) |
 | ⬜ | planned |
 | ➖ | not on this board (the hardware isn't there) |
 
@@ -21,24 +23,24 @@ A box is ticked when the feature has run on that board, not just built.
 | Virtual network adapters to the board's network | ✅ | ✅ | ⬜ ¹ |
 | **CPUs** | | | |
 | VMs with more than one core | ⬜ | ⬜ | ⬜ |
-| Several VMs sharing a core | ✅ | ✅ | ✅ |
+| Several VMs sharing a core | 🔜 | 🔜 | 🔜 |
 | **Memory** | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
 | **Storage** | | | |
-| Large Linux root file system on SD card or eMMC | ⬜ ⁴ | ⬜ ⁴ | ⬜ ⁴ |
+| Large Linux root file system on SD card or eMMC | 🔜 ⁴ | 🔜 ⁴ | 🔜 ⁴ |
 | **Linux VMs** | | | |
 | Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ |
 | **Simple pass-through** | | | |
 | GPIO | ✅ | ✅ | ⬜ ¹ |
-| SPI | ⬜ ⁷ | ✅ | ⬜ ¹ |
+| SPI | 🟡 ⁷ | ✅ | ⬜ ¹ |
 | I2C | ✅ | ✅ | ⬜ ¹ |
 | **Complex pass-through** | | | |
 | PCIe | ⬜ | ⬜ ² | ⬜ |
-| Network adapter | ⬜ | ⬜ | ⬜ ¹ |
+| Network adapter | ✅ | ✅ | ⬜ ¹ |
 | FPGA (PL) | ⬜ | ➖ | ➖ |
 | Display | ⬜ | ⬜ | ⬜ |
 | USB | ⬜ | ⬜ ² | ⬜ ¹ |
-| MMC (SD card) | ⬜ | ⬜ | ⬜ |
+| MMC (SD card) | 🔜 | 🔜 | 🔜 |
 | eMMC | ➖ | ➖ | ➖ ³ |
 
 ¹ On the Pi 5, these controllers are in the RP1 chip, which is connected
@@ -192,6 +194,10 @@ ways, likely both in time:
 - **a virtual disk (virtio-blk):** Möbius gives each VM its own partition
   as a disk, so several VMs can each have a root file system on the same
   card.
+
+The first way is done on all three boards and comes with the next release:
+a Linux VM owns the SD card controller and boots its root file system from
+the card's second partition (Buildroot's ext4 image), with no initramfs.
 
 **Docker (containers) in a Linux VM.** Run Docker, or another container
 engine such as Podman, inside a Linux VM, so applications can be shipped

@@ -14,34 +14,34 @@ A box is ticked when the feature has run on that board, not just built.
 
 ## The chart
 
-| Feature | Xilinx Zynq UltraScale+ ⁶ | Raspberry Pi 4B | Raspberry Pi 5 |
-|---|:-:|:-:|:-:|
-| **Virtual devices** | | | |
-| virtio-console | ✅ | ✅ | ✅ |
-| virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ |
-| Virtual network adapters (virtio-net) between VMs | ✅ | ✅ | ✅ |
-| Virtual network adapters to the board's network | ✅ | ✅ | ⬜ ¹ |
-| **CPUs** | | | |
-| VMs with more than one core | ⬜ | ⬜ | ⬜ |
-| Several VMs sharing a core | 🔜 | 🔜 | 🔜 |
-| **Memory** | | | |
-| Use all of the board's RAM | ⬜ | ⬜ | ⬜ |
-| **Storage** | | | |
-| Large Linux root file system on SD card or eMMC | 🔜 ⁴ | 🔜 ⁴ | 🔜 ⁴ |
-| **Linux VMs** | | | |
-| Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ |
-| **Simple pass-through** | | | |
-| GPIO | ✅ | ✅ | ⬜ ¹ |
-| SPI | 🟡 ⁷ | ✅ | ⬜ ¹ |
-| I2C | ✅ | ✅ | ⬜ ¹ |
-| **Complex pass-through** | | | |
-| PCIe | ⬜ | ⬜ ² | ⬜ |
-| Network adapter | ✅ | ✅ | ⬜ ¹ |
-| FPGA (PL) | ⬜ | ➖ | ➖ |
-| Display | ⬜ | ⬜ | ⬜ |
-| USB | ⬜ | ⬜ ² | ⬜ ¹ |
-| MMC (SD card) | 🔜 | 🔜 | 🔜 |
-| eMMC | ➖ | ➖ | ➖ ³ |
+| Feature | Xilinx Zynq UltraScale+ ⁶ | Raspberry Pi 4B | Raspberry Pi 5 | TI AM62x (GP) ⁹ | TI AM62x (HS) ⁹ ¹⁰ |
+|---|:-:|:-:|:-:|:-:|:-:|
+| **Virtual devices** | | | | | |
+| virtio-console | ✅ | ✅ | ✅ | ⬜ | ⬜ |
+| virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ | ⬜ | ⬜ |
+| Virtual network adapters (virtio-net) between VMs | ✅ | ✅ | ✅ | ⬜ | ⬜ |
+| Virtual network adapters to the board's network | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
+| **CPUs** | | | | | |
+| VMs with more than one core | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| Several VMs sharing a core | 🔜 | 🔜 | 🔜 | ⬜ | ⬜ |
+| **Memory** | | | | | |
+| Use all of the board's RAM | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| **Storage** | | | | | |
+| Large Linux root file system on SD card or eMMC | 🔜 ⁴ | 🔜 ⁴ | 🔜 ⁴ | ⬜ | ⬜ |
+| **Linux VMs** | | | | | |
+| Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ | ⬜ | ⬜ |
+| **Simple pass-through** | | | | | |
+| GPIO | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
+| SPI | 🟡 ⁷ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
+| I2C | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
+| **Complex pass-through** | | | | | |
+| PCIe | ⬜ | ⬜ ² | ⬜ | ➖ | ➖ |
+| Network adapter | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
+| FPGA (PL) | ⬜ | ➖ | ➖ | ➖ | ➖ |
+| Display | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| USB | ⬜ | ⬜ ² | ⬜ ¹ | ⬜ | ⬜ |
+| MMC (SD card) | 🔜 | 🔜 | 🔜 | ⬜ | ⬜ |
+| eMMC | ➖ | ➖ | ➖ ³ | ⬜ | ⬜ |
 
 ¹ On the Pi 5, these controllers are in the RP1 chip, which is connected
 to the BCM2712 over PCIe. They need PCIe pass-through first.
@@ -56,6 +56,14 @@ Compute Module 4 and TI AM62x boards.
 ⁶ Zynq UltraScale+ MPSoC devices in general: Mobius uses what they share
 (the Cortex-A53 cores, the GIC, the UARTs). Tested on the AMD Xilinx
 ZCU102; the release archive is built for it (`mobius-zcu102`).
+⁹ The AM62x (four Cortex-A53 cores) has a GICv3 interrupt controller
+without the GICv2 compatibility Möbius's virtual platform uses today, so it
+needs a virtual GICv3 first. Its clocks and power go through TI's system
+firmware (TI-SCI), which the boot firmware sets up for the VMs' devices, as
+on the Zynq UltraScale+. It has no PCIe.
+¹⁰ HS (high-security) AM62x parts boot only images signed with the
+product's own keys: Möbius's boot image is signed for them in the same boot
+chain.
 
 A new board adds a column.
 

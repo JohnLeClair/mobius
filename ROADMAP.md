@@ -16,6 +16,8 @@ A box is ticked when the feature has run on that board, not just built.
 
 | Feature | Xilinx Zynq UltraScale+ ⁶ | Raspberry Pi 4B | Raspberry Pi 5 | TI AM62x (GP) ⁹ | TI AM62x (HS) ⁹ ¹⁰ |
 |---|:-:|:-:|:-:|:-:|:-:|
+| **Boot** | | | | | |
+| UEFI boot | | ⬜ | ⬜ | | |
 | **Virtual devices** | | | | | |
 | virtio-console | ✅ | ✅ | ✅ | ⬜ | ⬜ |
 | virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ | ⬜ | ⬜ |
@@ -139,6 +141,14 @@ yours to choose.
 AM62x boards, which QEMU doesn't model either.
 
 ## What each feature means
+
+**UEFI boot.** Today the Raspberry Pis start Möbius from U-Boot, which
+loads the boot image and jumps to it. With UEFI, the boot image is also a
+standard UEFI application (`EFI/BOOT/BOOTAA64.EFI`): the board's UEFI
+firmware, U-Boot's own UEFI or the community EDK2 firmware for the Pi,
+starts it, it loads its parts itself and then hands the board over to
+Möbius. UEFI also brings UEFI Secure Boot: the firmware starts only boot
+images signed with your keys.
 
 **virtio-console.** Each Linux VM gets a standard virtio console
 (`/dev/hvc0` for the kernel's messages, `/dev/hvc1` for a shell), carried to

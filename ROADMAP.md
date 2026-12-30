@@ -42,6 +42,7 @@ A box is ticked when the feature has run on that board, not just built.
 | FPGA (PL) | ⬜ | ➖ | ➖ | ➖ | ➖ |
 | Display | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | USB | ⬜ | ⬜ ² | 🔜 ¹ ¹¹ | ⬜ | ⬜ |
+| RP1 devices in different VMs | ➖ | ➖ | ⬜ ¹ | ➖ | ➖ |
 | MMC (SD card) | 🔜 | 🔜 | 🔜 | ⬜ | ⬜ |
 | eMMC | ➖ | ➖ | ➖ ³ | ⬜ | ⬜ |
 
@@ -250,6 +251,14 @@ belongs to one VM; Möbius checks that no two VMs get the same one.
   - **Display:** the board's display output (ZCU102 DisplayPort, the
     Raspberry Pi HDMI outputs).
   - **USB:** a USB host controller and the devices on it.
+  - **RP1 devices in different VMs:** on the Pi 5, the RP1 chip's devices
+    (its UARTs, SPI and I2C controllers, GPIO pins, Ethernet, USB) go to
+    different VMs, one each, instead of all of RP1 to one Linux VM. Möbius
+    sets up RP1's PCIe link and interrupts itself at boot, so no VM touches
+    PCIe, and it checks the few registers RP1's devices share (interrupt
+    acknowledges, GPIO pins), so a VM reaches only its own. A VM with RP1's
+    Ethernet or USB is trusted as much as Möbius (their DMA has no IOMMU);
+    a VM with only UARTs, SPI, I2C or GPIO pins needn't be.
   - **MMC:** the SD card controller. The boot loader uses it first; after
     boot one VM owns it.
   - **eMMC:** soldered-on flash, on boards that have it.

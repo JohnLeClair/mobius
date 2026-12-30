@@ -33,20 +33,23 @@ A box is ticked when the feature has run on that board, not just built.
 | **Linux VMs** | | | | | |
 | Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ | ⬜ | ⬜ |
 | **Simple pass-through** | | | | | |
-| GPIO | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
-| SPI | 🟡 ⁷ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
-| I2C | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
+| GPIO | ✅ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
+| SPI | 🟡 ⁷ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
+| I2C | ✅ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
 | **Complex pass-through** | | | | | |
 | PCIe | ⬜ | ⬜ ² | ⬜ | ➖ | ➖ |
-| Network adapter | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
+| Network adapter | ✅ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
 | FPGA (PL) | ⬜ | ➖ | ➖ | ➖ | ➖ |
 | Display | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| USB | ⬜ | ⬜ ² | ⬜ ¹ | ⬜ | ⬜ |
+| USB | ⬜ | ⬜ ² | 🔜 ¹ ¹¹ | ⬜ | ⬜ |
 | MMC (SD card) | 🔜 | 🔜 | 🔜 | ⬜ | ⬜ |
 | eMMC | ➖ | ➖ | ➖ ³ | ⬜ | ⬜ |
 
 ¹ On the Pi 5, these controllers are in the RP1 chip, which is connected
-to the BCM2712 over PCIe. They need PCIe pass-through first.
+to the BCM2712 over PCIe. A Linux VM owns RP1 as one device, with all of
+them: its Ethernet, USB, and the 40-pin header's GPIO, I2C, SPI and UART.
+The gateway to the board's network (a Linux VM that owns RP1's Ethernet
+and forwards for the others) is still to try.
 ² On the Pi 4B, USB is the VL805 controller on the SoC's PCIe link: USB
 pass-through is PCIe pass-through.
 ³ None of these boards has eMMC. It comes with boards that do, such as the
@@ -66,6 +69,7 @@ on the Zynq UltraScale+. It has no PCIe.
 ¹⁰ HS (high-security) AM62x parts boot only images signed with the
 product's own keys: Möbius's boot image is signed for them in the same boot
 chain.
+¹¹ Run with a USB 2 device; a USB 3 device is still to try.
 
 A new board adds a column.
 

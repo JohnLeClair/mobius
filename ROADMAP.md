@@ -39,7 +39,7 @@ A box is ticked when the feature has run on that board, not just built.
 | **Complex pass-through** | | | | | |
 | PCIe | ⬜ | ⬜ ² | ⬜ | ➖ | ➖ |
 | Network adapter | ✅ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
-| FPGA (PL) | ⬜ | ➖ | ➖ | ➖ | ➖ |
+| FPGA (PL) | 🔜 ¹² | ➖ | ➖ | ➖ | ➖ |
 | Display | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | USB | ⬜ | ⬜ ² | 🔜 ¹ ¹¹ | ⬜ | ⬜ |
 | RP1 devices in different VMs | ➖ | ➖ | ⬜ ¹ | ➖ | ➖ |
@@ -71,6 +71,11 @@ on the Zynq UltraScale+. It has no PCIe.
 product's own keys: Möbius's boot image is signed for them in the same boot
 chain.
 ¹¹ Run with a USB 2 device; a USB 3 device is still to try.
+
+¹² Run on the ZCU102 with a test design: an AXI GPIO (the PL's LEDs and DIP
+switches, with their interrupt) and an AXI CDMA whose DMA the SMMU limits
+to its VM's RAM. A PL DMA master must make non-secure accesses: the SMMU
+doesn't check secure ones.
 
 A new board adds a column.
 
@@ -247,7 +252,8 @@ belongs to one VM; Möbius checks that no two VMs get the same one.
     Pi 5 RP1 Ethernet).
   - **FPGA (PL):** your IP in the ZynqMP's programmable logic (its
     registers, interrupts and, where used, DMA), described in the
-    configuration.
+    configuration. Later, the secure firmware (TF-A) will block secure PL
+    accesses, so a wrong bitstream can't reach around the SMMU.
   - **Display:** the board's display output (ZCU102 DisplayPort, the
     Raspberry Pi HDMI outputs).
   - **USB:** a USB host controller and the devices on it.

@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 John LeClair */
 /*
- * The Mobius virtual platform, GICv2 flavour: the guest-physical addresses
+ * The Mobius virtual platform, GICv2 flavor: the guest-physical addresses
  * of what the VMM emulates or maps for a VM. The same on every board with a
  * GICv2 (ZynqMP / ZCU102, BCM2711 / Raspberry Pi 4B), so an image built
  * against this header runs on any of them.

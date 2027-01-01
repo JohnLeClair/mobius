@@ -13,7 +13,7 @@
 description = "Xilinx Zynq UltraScale+ MPSoC"
 cpus        = 4                      # Cortex-A53 cores (a board or platform.cpus may say fewer)
 cpu         = "cortex-a53"           # compiler -mtune/-mcpu, and the guests' DT cpu compatible "arm,<cpu>"
-gic         = "gicv2"                # GIC generation: the guests' virtual platform flavour (see novacfg)
+gic         = "gicv2"                # GIC generation: the guests' virtual platform flavor (see novacfg)
 uart_driver = "cdns"                 # drivers/uart/cdns/ (Cadence UART)
 standalone  = true                   # Vitis standalone VMs (vm.os = "standalone") are available
 

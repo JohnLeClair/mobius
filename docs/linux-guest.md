@@ -344,12 +344,12 @@ grows, `mobius-build` says what no longer fits.
   directories. Files in that folder are copied into the root file system.
 - **Kernel options:** `make linux-menuconfig`, then `make linux-rebuild all`.
 
-## Licences
+## Licenses
 
 The kernel, BusyBox and the GNU C Library are free software under the GPL
 and LGPL. When you ship these images to others, in a product or a download,
-those licences ask you to offer their source too. Buildroot collects it,
-with the licence texts:
+those licenses ask you to offer their source too. Buildroot collects it,
+with the license texts:
 
 ```bash
 make legal-info

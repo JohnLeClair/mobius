@@ -23,7 +23,7 @@ There are three ways to get a `BOOT.BIN`:
 
 [`examples/images/zcu102/BOOT.BIN`](../examples/images/zcu102/BOOT.BIN) has
 the FSBL, PMU firmware and TF-A of AMD's Vitis 2024.2 ZCU102 base platform,
-and U-Boot 2024.01 at EL2 (what's in it, its licences and the source:
+and U-Boot 2024.01 at EL2 (what's in it, its licenses and the source:
 [`LICENSE.txt`](../examples/images/zcu102/LICENSE.txt)). Its FSBL sets up
 the PS and DDR as the base platform's design does, which suits the ZCU102.
 

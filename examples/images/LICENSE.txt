@@ -7,17 +7,17 @@ Two FreeRTOS applications built as Mobius guest images
   freertos0.img   a shell and a few demo tasks (heartbeat, queue, timer)
   freertos1.img   a sensor sampler and a reporter
 
-What they contain, and under which licence:
+What they contain, and under which license:
 
 1. The FreeRTOS kernel, V10.6.1, and its ARM_CA53 port (from AMD Xilinx's
-   embeddedsw), under the MIT licence below:
+   embeddedsw), under the MIT license below:
 
      Copyright (C) 2021 Amazon.com, Inc. or its affiliates.  All Rights Reserved.
      Copyright (C) 2014 - 2021 Xilinx, Inc. All rights reserved.
      Copyright (c) 2022 - 2023 Advanced Micro Devices, Inc. All Rights Reserved.
 
 2. The FreeRTOS port layer for Mobius VMs (derived from that ARM_CA53 port,
-   under the same MIT licence), the example applications and a small C
+   under the same MIT license), the example applications and a small C
    library:
 
      Copyright (C) 2026 John LeClair
@@ -28,7 +28,7 @@ What they contain, and under which licence:
 3. libgcc, from the GNU Arm toolchain, under the GCC Runtime Library
    Exception, which puts no conditions on these images.
 
-The MIT licence (for 1., and the port layer in 2.):
+The MIT license (for 1., and the port layer in 2.):
 
   Permission is hereby granted, free of charge, to any person obtaining a copy of
   this software and associated documentation files (the "Software"), to deal in

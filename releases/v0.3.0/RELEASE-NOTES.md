@@ -34,7 +34,7 @@ git clone https://github.com/JohnLeClair/Mobius.git && cd Mobius
 
 ## Notes
 
-- **Licence.** The Möbius binaries are for evaluation: you may use, copy and share them to try out and evaluate Möbius; all other rights reserved; provided as is, without warranty. NOVA is GPL-2.0: its source is [JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA) at the commit in each archive's `manifest.toml`. libfdt is BSD-2-Clause. Details in each archive's `LICENSES/README.txt`.
+- **License.** The Möbius binaries are for evaluation: you may use, copy and share them to try out and evaluate Möbius; all other rights reserved; provided as is, without warranty. NOVA is GPL-2.0: its source is [JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA) at the commit in each archive's `manifest.toml`. libfdt is BSD-2-Clause. Details in each archive's `LICENSES/README.txt`.
 - **Testing.** These archives were tested in QEMU (ZCU102 model) with `mobius-build`: the console tests, the gdb stub test, a Linux VM to its shell, and two VMs sharing a core. RP1 ran on the Raspberry Pi 5 (Ethernet, USB 2, GPIO, I2C1, SPI0) and the PL test design on the ZCU102 (GPIO and its interrupt, DMA through the SMMU, a blocked copy outside the VM's RAM), with images built from the Möbius sources of this release; the archives themselves have not run on the boards yet, so their manifests say `hardware_tested = false` and `mobius-build` prints a note.
 - **Not tried yet:** RP1's UART0 on the header and a USB 3 device on the Pi 5.
 - **Reproducible.** The same Möbius commit gives byte-identical archives (the commit is in each `manifest.toml`).

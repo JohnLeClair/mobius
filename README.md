@@ -39,7 +39,7 @@ reporter. `Ctrl-]` then a VM's number switches VM, `Ctrl-] ?` shows the
 console's keys, and `Ctrl-A x` quits QEMU.
 
 The two guests are the example images in `examples/images/`
-([their licence](examples/images/LICENSE.txt)). They are built for the
+([their license](examples/images/LICENSE.txt)). They are built for the
 Möbius virtual platform, so the same two images run on every board:
 `examples/` has the same system for the ZCU102, the Raspberry Pi 4B and
 the Raspberry Pi 5.
@@ -220,10 +220,10 @@ git clone --recursive https://github.com/JohnLeClair/Mobius.git
 
 (or `git submodule update --init` in an existing clone).
 
-## Licences
+## Licenses
 
 - **NOVA** is free software under the GNU General Public License version 2
   (see `NOVA/`). Its source is here and on the fork named above.
 - **The Möbius binaries** (boot shim, root task, VMM) will be shipped
-  prebuilt, under their own licence; their source is not public.
-- **The SDK tool**: its licence will be stated here with the first release.
+  prebuilt, under their own license; their source is not public.
+- **The SDK tool**: its license will be stated here with the first release.

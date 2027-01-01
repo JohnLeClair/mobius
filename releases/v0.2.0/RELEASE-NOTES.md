@@ -33,7 +33,7 @@ git clone https://github.com/JohnLeClair/Mobius.git && cd Mobius
 
 ## Notes
 
-- **Licence.** The Möbius binaries are for evaluation: you may use, copy and share them to try out and evaluate Möbius; all other rights reserved; provided as is, without warranty. NOVA is GPL-2.0: its source is [JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA) at the commit in each archive's `manifest.toml`. libfdt is BSD-2-Clause. Details in each archive's `LICENSES/README.txt`.
+- **License.** The Möbius binaries are for evaluation: you may use, copy and share them to try out and evaluate Möbius; all other rights reserved; provided as is, without warranty. NOVA is GPL-2.0: its source is [JohnLeClair/NOVA](https://github.com/JohnLeClair/NOVA) at the commit in each archive's `manifest.toml`. libfdt is BSD-2-Clause. Details in each archive's `LICENSES/README.txt`.
 - **Testing.** These archives were tested in QEMU (ZCU102 model) with `mobius-build`: the console tests, the gdb stub test, and a Linux VM to its shell. Pass-through ran on the ZCU102 and the Raspberry Pi 4B with images built from the Möbius sources of this release (the devices and the gateways in docs/passthrough.md); the archives themselves have not run on the boards yet, so their manifests say `hardware_tested = false` and `mobius-build` prints a note. More board testing follows.
 - **Raspberry Pi 5:** no pass-through yet. Its GPIO, I2C, SPI and Ethernet are in the RP1 chip, behind PCIe.
 - **Reproducible.** The same Möbius commit gives byte-identical archives (the commit is in each `manifest.toml`).

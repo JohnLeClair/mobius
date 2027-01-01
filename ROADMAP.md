@@ -32,6 +32,8 @@ A box is ticked when the feature has run on that board, not just built.
 | Large Linux root file system on SD card or eMMC | ✅ ⁴ | ✅ ⁴ | ✅ ⁴ | ⬜ | ⬜ |
 | **Linux VMs** | | | | | |
 | Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ | ⬜ | ⬜ |
+| **Bare-metal and RTOS VMs** | | | | | |
+| Native virtual platform (a board's native image runs in a VM) | ⬜ ¹³ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Simple pass-through** | | | | | |
 | GPIO | ✅ | ✅ | ✅ ¹ | ⬜ | ⬜ |
 | SPI | 🟡 ⁷ | ✅ | ✅ ¹ | ⬜ | ⬜ |
@@ -76,6 +78,11 @@ chain.
 switches, with their interrupt) and an AXI CDMA whose DMA the SMMU limits
 to its VM's RAM. A PL DMA master must make non-secure accesses: the SMMU
 doesn't check secure ones.
+
+¹³ On the Zynq UltraScale+, today's virtual platform already uses the
+ZynqMP's own GIC and UART0 addresses: a Vitis standalone app built for EL1
+non-secure runs in a VM (`os = "standalone"`), with its tick from the
+generic timer.
 
 A new board adds a column.
 
@@ -223,7 +230,7 @@ ways, likely both in time:
   as a disk, so several VMs can each have a root file system on the same
   card.
 
-The first way is done on all three boards and comes with the next release:
+The first way is done on all three boards, in release 0.3.0:
 a Linux VM owns the SD card controller and boots its root file system from
 the card's second partition (Buildroot's ext4 image), with no initramfs.
 
@@ -236,6 +243,23 @@ root file system needs the engine (Buildroot has `docker-engine`). The
 images and their data need room, so this comes with the large root file
 system on SD card or eMMC; containers reach other VMs and the outside
 through the VM's network adapters.
+
+**Native virtual platform.** Today every bare-metal or RTOS VM is built for
+the Möbius virtual platform: the same guest addresses on every board of a
+GIC generation (the ZynqMP's layout), so one image runs on all of them, but
+an image built for the board itself (its native addresses) doesn't. A native
+virtual platform per board puts the guest's GIC, UART and timer at the
+board's real addresses and gives the VM the board's UART type (PL011 on the
+Raspberry Pis, 16550 on the TI AM62x), emulated by the VMM, so a FreeRTOS or
+bare-metal image built for the board runs in a VM as it runs on the board:
+- The configuration chooses it per VM (the Möbius virtual platform stays
+  the default).
+- Built for EL1: an image that expects EL3 (Vitis's default) or calls
+  firmware (SMC: the PMU's power calls, TI-SCI) needs its EL1 build.
+- Devices it reaches besides the GIC, UART and timer must be passed
+  through to it, as for any VM.
+Linux needs none of this: it finds its hardware in the device tree that
+Möbius writes, and the board's own kernel runs with the virtio options.
 
 **Pass-through** gives one VM a real device: the device's registers are
 mapped into that VM, and its interrupts go to that VM. The VM's own driver

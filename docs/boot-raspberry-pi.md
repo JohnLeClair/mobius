@@ -89,10 +89,14 @@ arm_64bit=1
 enable_uart=1
 uart_2ndstage=1
 kernel=u-boot.bin
+pciex4_reset=0
 ```
 
 `uart_2ndstage=1` also shows the firmware's own messages on the debug
-UART, which helps if the Pi doesn't start.
+UART, which helps if the Pi doesn't start. `pciex4_reset=0` keeps the
+firmware's setup of PCIe2, the link to the RP1 chip: a VM that owns RP1
+(`docs/passthrough.md`, "The Raspberry Pi 5's RP1") needs it, and it does
+no harm otherwise.
 
 ## 3. boot.scr
 

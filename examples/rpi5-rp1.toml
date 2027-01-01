@@ -1,0 +1,99 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# Example: a FreeRTOS VM and a Linux VM that owns RP1 -- Raspberry Pi 5 (any
+# RAM size). Pass-through: docs/passthrough.md, "The Raspberry Pi 5's RP1".
+#
+# linux0 owns RP1, the Pi 5's I/O chip behind PCIe: the RJ45 Ethernet, the
+# four USB ports, and the 40-pin header's GPIO, UART0, I2C1 and SPI0. Linux's
+# own drivers run them:
+#   linux0# dmesg | grep -i rp1          # rp1 0000:01:00.0: chip_id 0x20001927
+#   linux0# udhcpc -i eth0               # the RJ45 port
+#   linux0# modprobe spi-dw-mmio; modprobe spidev      # SPI0's spidev: /dev/spidev0.0
+#   linux0# modprobe i2c-designware-platform; modprobe i2c-dev
+#   linux0# i2cdetect -y 0                             # I2C1 (pins 3, 5)
+# GPIO: RP1's pins are gpiochip 512 and up (GPIO17 is line 17 of gpiochip0).
+#
+# The SD card's config.txt needs pciex4_reset=0 (docs/boot-raspberry-pi.md):
+# the firmware then leaves PCIe2 set up. Linux warns once "missing bridge
+# reset controller": expected.
+#
+# RP1 does DMA (Ethernet, USB) through PCIe with no IOMMU: linux0's RAM is
+# identity mapped, and linux0 can reach all memory: trust it as much as Mobius.
+#
+# The guest: the Pi 5 kernel and root file system from Buildroot as
+# docs/linux-guest.md says, copied to images/linux/. The root file system has
+# the I2C and SPI driver modules; add i2c-tools for i2cdetect.
+#
+# Build:  ./mobius-build --config examples/rpi5-rp1.toml \
+#             --release releases/v0.3.0/mobius-rpi5-0.3.0.tar.gz \
+#             --fdt <Buildroot>/output/images/bcm2712-rpi-5-b.dtb --out mobius.itb
+# (From release 0.3.0.) boot.scr: as for examples/rpi5-two-linux.toml.
+#
+# Addresses are host-physical unless stated otherwise.
+# Host-physical layout, all in the first 2 GiB, which every Pi 5 has:
+#   0x0800_0000  boot image mobius.bin (shim + NOVA + VMM)   16 MiB reserve
+#   0x0900_0000  freertos0.img area                          2 MiB (vm.image_size)
+#   0x0A00_0000  linux0.img area                             64 MiB
+#   0x1200_0000  mobius.itb staging area (U-Boot load)       96 MiB (boot.fit_size)
+#   0x5000_0000  freertos0 RAM                               16 MiB
+#   0x5800_0000  linux0 RAM                                  256 MiB (identity mapped)
+#   0x7C00_0000  NOVA                                        64 MiB
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "rpi5"                   # board/rpi5/ (soc/bcm2712/)
+
+[nova]
+load_addr = 0x7C00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""                   # NOVA's console is the debug UART too (its board file): its banner shows
+
+[boot]
+image_addr = 0x0800_0000         # where U-Boot places mobius.bin (from the FIT; 2 MiB aligned)
+fit_addr   = 0x1200_0000         # where boot.scr loads mobius.itb (as in the *-two-linux examples)
+fit_size   = "96M"               # mobius.itb holds a Linux image with Buildroot's root file system (the build checks)
+
+[vmm]
+console = "uart10"               # the debug UART (3-pin connector between the HDMI ports), 115200 8N1
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos0.img"   # the FreeRTOS shell and demo tasks
+image_addr = 0x0900_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5000_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+backend    = "uart10"
+prefix     = true
+
+[[vm]]
+name       = "linux0"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+os         = "linux"             # kernel Image + generated device tree + initramfs: build/linux0.img
+devices    = [{ name = "rp1", dts = '&rp1_spi0 { spidev@0 { compatible = "rohm,dh2228fv"; reg = <0>; spi-max-frequency = <1000000>; }; };' }]   # RP1 behind PCIe2, an spidev on SPI0's CE0
+image_addr = 0x0A00_0000
+image_size = "64M"               # kernel + root file system + DTB; the build checks that it fits
+
+[vm.memory]
+phys_base  = 0x5800_0000
+size       = "256M"
+guest_base = 0x5800_0000         # identity mapped: RP1 does DMA without an IOMMU
+
+[vm.console]                     # virtio-console port 0 -> /dev/hvc0 (kernel console), port 1 -> /dev/hvc1
+guest_addr = 0xff00_0000         # the vUART: earlycon=cdns,<this> until virtio is up
+backend    = "uart10"
+prefix     = true
+
+[vm.linux]                       # docs/linux-guest.md: the Pi 5 kernel and root file system
+kernel    = "images/linux/Image"
+initramfs = "images/linux/rootfs.cpio.gz"
+bootargs  = ""                   # appended to "console=hvc0 earlycon=cdns,<vUART> rdinit=/init"

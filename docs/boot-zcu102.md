@@ -130,8 +130,12 @@ Where the parts come from:
   The base platform's `u-boot.elf` (with its `system.dtb` instead of
   `u-boot.dtb`) works too.
 
-Add `[destination_device=pl] <bitstream>.bit` after the FSBL line if your
-design uses the PL.
+Add `[destination_device=pl] <bitstream>.bit` after the PMU firmware line if
+your design uses the PL. Then the FSBL and PMU firmware must come from the
+same design's XSA (the FSBL sets the PL's clocks and the PS-PL ports):
+`xsct board/zcu102/pl/fsbl_pmufw.tcl <design>.xsa <dir>`, with the XSCT of
+the Vivado that built the XSA. A VM that owns IP in the PL: see
+[docs/passthrough.md](passthrough.md), "Your IP in the ZynqMP's PL".
 
 ## 3. Your own BOOT.BIN with PetaLinux
 

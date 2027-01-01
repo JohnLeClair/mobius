@@ -1,0 +1,115 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# Example: a FreeRTOS VM and a Linux VM that owns IP in the PL (FPGA) --
+# Xilinx ZCU102 (Zynq UltraScale+). Pass-through: docs/passthrough.md, "Your
+# IP in the ZynqMP's PL".
+#
+# linux0 owns the PL test design's AXI GPIO and AXI CDMA
+# (board/zcu102/pl/mobius_pl_test.tcl). The design is your own, so its IP is
+# described here, in [device.<name>] tables with the SoC catalog's keys.
+# The bitstream goes into BOOT.BIN (docs/boot-zcu102.md): the FSBL loads it.
+#
+# The CDMA's DMA goes through S_AXI_HP0_FPD and the SMMU: it reaches only
+# linux0's RAM, at linux0's guest addresses (guest 0x4000_0000 is host
+# 0x5000_0000 here). The design sets its accesses non-secure
+# (board/zcu102/pl/axi_nonsecure.v): the SMMU doesn't check secure ones.
+#
+#   linux0# devmem 0x80000000 32 0x55           # the PL LEDs (GPIO_LED_0-7)
+#   linux0# devmem 0x80000008                   # the DIP switches (SW13)
+#   linux0# gpiomon -c gpiochip0 -n 4 8         # SW13 switch 1's interrupt (libgpiod's tools)
+#   linux0# dmesg -n 1; cd /sys/module/dmatest/parameters
+#   linux0# echo 100 > iterations; echo dma0chan0 > channel; echo 1 > run
+#   linux0# dmesg | grep summary                # "0 failures"
+#
+# The guests: the ZCU102 kernel and root file system from Buildroot as
+# docs/linux-guest.md says, plus the kernel's CONFIG_GPIO_XILINX,
+# CONFIG_XILINX_DMA and CONFIG_DMATEST, and libgpiod's tools
+# (BR2_PACKAGE_LIBGPIOD2, BR2_PACKAGE_LIBGPIOD2_TOOLS) for gpiomon.
+#
+# Build:  ./mobius-build --config examples/zcu102-pl.toml \
+#             --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz --out demo.itb --fdt <board.dtb>
+# (From release 0.3.0.)
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "zcu102"
+cpus  = 4
+
+[[platform.ram]]
+base = 0x0000_0000
+size = "2G"
+
+[nova]
+load_addr = 0x7c00_0000
+cmdline   = ""
+
+[boot]
+image_addr = 0x1000_0000
+fit_size   = "48M"
+
+[vmm]
+console = "uart0"
+
+# The PL test design's IP (registers in the M_AXI_HPM0_LPD window; interrupts
+# on pl_ps_irq0). Clocks: pl_clk0, 100 MHz, set by the FSBL.
+[device.pl-gpio]
+node       = "gpio"
+reg        = [[0x8000_0000, 0x1_0000]]
+interrupts = [121]                   # pl_ps_irq0[0] = SPI 89
+compatible = ["xlnx,xps-gpio-1.00.a"]
+clocks     = [["s_axi_aclk", 100_000_000]]
+dt         = { "gpio-controller" = true, "#gpio-cells" = 2, "interrupt-controller" = true, "#interrupt-cells" = 2, "xlnx,is-dual" = 1, "xlnx,gpio-width" = 8, "xlnx,gpio2-width" = 8, "xlnx,tri-default" = 0, "xlnx,tri-default-2" = 0xFFFF_FFFF, "xlnx,dout-default" = 0 }
+
+[device.pl-cdma]
+node        = "dma"
+reg         = [[0x8001_0000, 0x1_0000]]
+interrupts  = [122]                  # pl_ps_irq0[1] = SPI 90 (in the dma-channel node: linux0's dts below)
+compatible  = ["xlnx,axi-cdma-1.00.a"]
+clocks      = [["s_axi_lite_aclk", 100_000_000], ["m_axi_aclk", 100_000_000]]
+dma         = true
+stream      = 0x0E80                 # S_AXI_HP0_FPD (TBU 3), the low AXI ID bits masked: checked on the board
+stream_mask = 0x3F
+dt          = { "#dma-cells" = 1, "xlnx,addrwidth" = 32 }
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos0.img"   # the FreeRTOS shell and demo tasks
+image_addr = 0x1100_0000
+
+[vm.memory]
+phys_base  = 0x4000_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true
+
+[[vm]]
+name       = "linux0"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+os         = "linux"
+devices    = ["pl-gpio",
+              { name = "pl-cdma", dts = 'dma-channel@80010000 { compatible = "xlnx,axi-cdma-channel"; interrupts = <0 90 4>; xlnx,datawidth = <0x80>; xlnx,device-id = <0x0>; };' }]
+image_addr = 0x2400_0000
+
+[vm.memory]
+phys_base  = 0x5000_0000
+size       = "256M"
+guest_base = 0x4000_0000         # not identity mapped: the SMMU translates the CDMA's DMA
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true
+
+[vm.linux]
+kernel    = "images/linux/Image"
+initramfs = "images/linux/rootfs.cpio.gz"
+bootargs  = ""

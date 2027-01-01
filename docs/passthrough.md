@@ -18,9 +18,9 @@ Linux driver's `compatible`, clocks).
 
 | Board | Devices |
 |---|---|
-| ZCU102 (Zynq UltraScale+) | `gpio` (PS GPIO), `i2c0`, `i2c1`, `spi0`, `spi1`, `gem3` (the RJ45 Ethernet, DMA) |
-| Raspberry Pi 4B | `gpio`, `i2c0`, `i2c1` (header pins 3 and 5), `spi0` (header pins 19, 21, 23, 24, 26), `genet` (Ethernet, DMA) |
-| Raspberry Pi 5 | `rp1`: all of the RP1 chip (the Ethernet, the USB ports, the 40-pin header's GPIO, UART0, I2C1 and SPI0), to one Linux VM (below) |
+| ZCU102 (Zynq UltraScale+) | `gpio` (PS GPIO), `i2c0`, `i2c1`, `spi0`, `spi1`, `gem3` (the RJ45 Ethernet, DMA), `sd1` (the SD card slot, DMA) |
+| Raspberry Pi 4B | `gpio`, `i2c0`, `i2c1` (header pins 3 and 5), `spi0` (header pins 19, 21, 23, 24, 26), `genet` (Ethernet, DMA), `emmc2` (the SD card slot, DMA) |
+| Raspberry Pi 5 | `rp1`: all of the RP1 chip (the Ethernet, the USB ports, the 40-pin header's GPIO, UART0, I2C1 and SPI0), to one Linux VM (below); `sdio1` (the SD card slot, DMA) |
 
 ## Configuration
 
@@ -168,6 +168,81 @@ storage device, GPIO17 to GPIO27 through a wire, I2C1 (`i2cdetect`), and
 SPI0 through a MOSI-MISO wire (`spidev_test`). Not tried yet: UART0 on the
 header and a USB 3 device. From release 0.3.0.
 
+## The SD card
+
+A Linux VM can own the board's SD card slot: `sd1` on the ZCU102, `emmc2`
+on the Pi 4B, `sdio1` on the Pi 5. The card is the boot card: U-Boot loads
+`mobius.itb` from its first (FAT) partition, then Mobius doesn't use the
+card again, so the VM gets the controller once the board has booted.
+
+```toml
+[[vm]]
+name    = "linux0"
+os      = "linux"
+devices = ["sd1"]                        # emmc2 on the Pi 4B, sdio1 on the Pi 5
+
+[vm.linux]
+kernel   = "images/linux/Image"          # no initramfs: the root file system is on the card
+bootargs = "root=/dev/mmcblk0p2 rootwait"
+```
+
+- **The VM owns the whole card,** the boot partition too: it should leave
+  partition 1 alone or mount it read-only (`mount -o ro /dev/mmcblk0p1`).
+  Partition 2 is its disk, or its root file system (below).
+- **3.3 V high speed:** the card stays at 3.3 V, up to 50 MHz, about 20 MB/s
+  (the catalog entries say `no-1-8-v`). The faster UHS modes need 1.8 V,
+  and the regulator or GPIO that switches it isn't the VM's.
+- **DMA:** on the ZCU102 the SMMU gives the controller the VM's DMA space,
+  as for GEM3 (the VM's RAM can be anywhere). On the Pis there is no IOMMU:
+  the VM's RAM must be identity mapped, and the VM is trusted as much as
+  Mobius. **Pi 4B:** its SD controller reaches only the first 1 GiB of RAM
+  on the older BCM2711 (B0): put the VM's RAM there (the example:
+  0x2000_0000). The `emmc2` entry is for the B0 (Pi 4B boards before
+  revision 1.4); the newer C0 reaches its RAM another way, which Mobius
+  doesn't describe yet. `grep Revision /proc/cpuinfo` in Raspberry Pi OS
+  shows the board's revision code: revision 1.4 and later end in 4 or more
+  (e.g. `c03114`).
+- **Without DMA** (PIO), if you need it: `{ name = "emmc2", dts =
+  'sdhci-caps-mask = <0x0 0x00480000>;' }`. The data rate stays about the
+  same, but the CPU copies every byte. It doesn't make an untrusted VM
+  safe: the VM still owns the controller and could start DMA.
+- **The guest kernel:** the boards' Buildroot defconfigs have the SD
+  drivers (`sdhci-of-arasan`, `sdhci-iproc`, `sdhci-brcmstb`) and ext4
+  built in.
+
+### A root file system on the card
+
+Give partition 2 the root file system Buildroot made for the board
+(`output/images/rootfs.ext4`), grown to fill the partition. On a Linux PC,
+with the card in a reader at `/dev/sdX` (`lsblk` shows which; the wrong
+device loses its data):
+
+```bash
+sudo umount /dev/sdX2                                   # if the PC mounted it
+sudo dd if=<buildroot>/output/images/rootfs.ext4 of=/dev/sdX2 bs=4M conv=fsync
+sudo <buildroot>/output/host/sbin/e2fsck -f /dev/sdX2
+sudo <buildroot>/output/host/sbin/resize2fs /dev/sdX2
+```
+
+This erases what partition 2 held. Use Buildroot's own `e2fsck` and
+`resize2fs` (`output/host/sbin`): Buildroot 2025.02 makes ext4 with a
+feature (`orphan_file`) that older e2fsprogs, such as Ubuntu 22.04's,
+refuse to touch. The kernel and the root file system must come from the
+same Buildroot tree (the modules are in `/lib/modules`). The login prompt
+must be on `hvc1`, where Mobius sends the keyboard: a tree built as
+`docs/linux-guest.md` says has it (`BR2_TARGET_GENERIC_GETTY_PORT="hvc1"`).
+Otherwise add it to the card's `/etc/inittab`:
+
+```
+hvc1::respawn:/sbin/getty -L hvc1 0 vt100
+```
+
+Then the VM's `[vm.linux]` has no `initramfs`, and `bootargs = "root=/dev/mmcblk0p2 rootwait"`.
+
+What ran on the boards: on all three, Linux booted from partition 2, a file
+written there was still there after a power cycle, and 64 MiB written and
+read back ran at about 19 to 23 MiB/s. From release 0.3.0.
+
 ## Your IP in the ZynqMP's PL (FPGA)
 
 On the Zynq UltraScale+, a VM can own IP in the programmable logic (PL):
@@ -246,6 +321,7 @@ outside linux0's RAM, which the SMMU stopped. From release 0.3.0.
 | `examples/rpi4b-io.toml` | linux0 owns the Pi 4B's GPIO, I2C1 and SPI0 (with an spidev): `gpioset` / `gpioget`, `i2cdetect -y 0`, `spi-pipe` through a MOSI-MISO wire |
 | `examples/zcu102-gateway.toml` | linux0 owns GEM3 (behind the SMMU) and is linux1's gateway |
 | `examples/rpi4b-gateway.toml` | linux0 owns GENET and is linux1's gateway |
+| `examples/zcu102-sd-root.toml`, `examples/rpi4b-sd-root.toml`, `examples/rpi5-sd-root.toml` | linux0 owns the SD card slot, its root file system on the card's partition 2 |
 | `examples/rpi5-rp1.toml` | linux0 owns the Pi 5's RP1 (Ethernet, USB, the header's GPIO, I2C1 and SPI0 with an spidev) |
 | `examples/zcu102-pl.toml` | linux0 owns the ZCU102 PL test design's AXI GPIO and AXI CDMA (DMA behind the SMMU) |
 

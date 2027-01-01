@@ -29,7 +29,7 @@ A box is ticked when the feature has run on that board, not just built.
 | **Memory** | | | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Storage** | | | | | |
-| Large Linux root file system on SD card or eMMC | 🔜 ⁴ | 🔜 ⁴ | 🔜 ⁴ | ⬜ | ⬜ |
+| Large Linux root file system on SD card or eMMC | ✅ ⁴ | ✅ ⁴ | ✅ ⁴ | ⬜ | ⬜ |
 | **Linux VMs** | | | | | |
 | Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ | ⬜ | ⬜ |
 | **Simple pass-through** | | | | | |
@@ -43,7 +43,7 @@ A box is ticked when the feature has run on that board, not just built.
 | Display | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | USB | ⬜ | ⬜ ² | ✅ ¹ ¹¹ | ⬜ | ⬜ |
 | RP1 devices in different VMs | ➖ | ➖ | ⬜ ¹ | ➖ | ➖ |
-| MMC (SD card) | 🔜 | 🔜 | 🔜 | ⬜ | ⬜ |
+| MMC (SD card) | ✅ | ✅ | ✅ | ⬜ | ⬜ |
 | eMMC | ➖ | ➖ | ➖ ³ | ⬜ | ⬜ |
 
 ¹ On the Pi 5, these controllers are in the RP1 chip, which is connected

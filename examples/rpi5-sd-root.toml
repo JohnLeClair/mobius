@@ -1,0 +1,79 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# Example: a FreeRTOS VM and a Linux VM whose root file system is on the SD
+# card -- Raspberry Pi 5. Pass-through: docs/passthrough.md, "The SD card".
+#
+# linux0 owns the SD card controller (SDIO1, `sdio1`) and boots with
+# root=/dev/mmcblk0p2: no initramfs. The card is the boot card: U-Boot loads
+# mobius.itb from partition 1 (FAT), then linux0 owns the whole card.
+# Partition 2 holds Buildroot's rootfs.ext4, grown to fill it:
+# docs/passthrough.md, "A root file system on the card".
+#
+# DMA: no IOMMU: linux0's RAM is identity mapped, and linux0 is trusted as much as Mobius.
+#
+# The guest: the board's kernel from Buildroot as docs/linux-guest.md says
+# (the SD driver and ext4 are built in), copied to images/linux/Image. Its
+# root file system, from the same Buildroot tree, goes on the card.
+#
+# Build:  ./mobius-build --config examples/rpi5-sd-root.toml \
+#             --release releases/v0.3.0/mobius-rpi5-0.3.0.tar.gz \
+#             --fdt <Buildroot>/output/images/bcm2712-rpi-5-b.dtb --out mobius.itb
+# (From release 0.3.0.)
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "rpi5"                   # board/rpi5/ (soc/bcm2712/)
+
+[nova]
+load_addr = 0x7C00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""                   # NOVA's console is the debug UART too (its board file): its banner shows
+
+[boot]
+image_addr = 0x0800_0000         # where U-Boot places mobius.bin (from the FIT; 2 MiB aligned)
+fit_addr   = 0x0C00_0000         # where boot.scr loads mobius.itb
+fit_size   = "48M"               # mobius.itb holds a ~28 MB Linux image (the build checks)
+
+[vmm]
+console = "uart10"               # the debug UART (3-pin connector between the HDMI ports), 115200 8N1
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos0.img"   # the FreeRTOS shell and demo tasks
+image_addr = 0x0900_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5000_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+backend    = "uart10"
+prefix     = true
+
+[[vm]]
+name       = "linux0"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+os         = "linux"             # kernel Image + generated device tree (no initramfs): build/linux0.img
+devices    = ["sdio1"]            # the SD card controller (SDIO1, the SD slot)
+image_addr = 0x0A00_0000
+image_size = "32M"               # kernel + DTB; the build checks that it fits
+
+[vm.memory]
+phys_base  = 0x5800_0000
+size       = "256M"
+guest_base = 0x5800_0000         # identity mapped: SDIO1 does DMA without an IOMMU
+
+[vm.console]                     # virtio-console port 0 -> /dev/hvc0 (kernel console), port 1 -> /dev/hvc1
+guest_addr = 0xff00_0000         # the vUART: earlycon=cdns,<this> until virtio is up
+backend    = "uart10"
+prefix     = true
+
+[vm.linux]                       # docs/linux-guest.md: the board's kernel (the SD driver and ext4 built in)
+kernel    = "images/linux/Image"
+bootargs  = "root=/dev/mmcblk0p2 rootwait"   # appended to "console=hvc0 earlycon=cdns,<vUART> rdinit=/init" (no initramfs: rdinit is unused)

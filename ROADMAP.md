@@ -25,7 +25,7 @@ A box is ticked when the feature has run on that board, not just built.
 | Virtual network adapters to the board's network | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
 | **CPUs** | | | | | |
 | VMs with more than one core | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| Several VMs sharing a core | 🔜 | 🔜 | 🔜 | ⬜ | ⬜ |
+| Several VMs sharing a core | ✅ | ✅ | ✅ | ⬜ | ⬜ |
 | **Memory** | | | | | |
 | Use all of the board's RAM | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Storage** | | | | | |
@@ -33,15 +33,15 @@ A box is ticked when the feature has run on that board, not just built.
 | **Linux VMs** | | | | | |
 | Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ | ⬜ | ⬜ |
 | **Simple pass-through** | | | | | |
-| GPIO | ✅ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
-| SPI | 🟡 ⁷ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
-| I2C | ✅ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
+| GPIO | ✅ | ✅ | ✅ ¹ | ⬜ | ⬜ |
+| SPI | 🟡 ⁷ | ✅ | ✅ ¹ | ⬜ | ⬜ |
+| I2C | ✅ | ✅ | ✅ ¹ | ⬜ | ⬜ |
 | **Complex pass-through** | | | | | |
 | PCIe | ⬜ | ⬜ ² | ⬜ | ➖ | ➖ |
-| Network adapter | ✅ | ✅ | 🔜 ¹ | ⬜ | ⬜ |
-| FPGA (PL) | 🔜 ¹² | ➖ | ➖ | ➖ | ➖ |
+| Network adapter | ✅ | ✅ | ✅ ¹ | ⬜ | ⬜ |
+| FPGA (PL) | ✅ ¹² | ➖ | ➖ | ➖ | ➖ |
 | Display | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
-| USB | ⬜ | ⬜ ² | 🔜 ¹ ¹¹ | ⬜ | ⬜ |
+| USB | ⬜ | ⬜ ² | ✅ ¹ ¹¹ | ⬜ | ⬜ |
 | RP1 devices in different VMs | ➖ | ➖ | ⬜ ¹ | ➖ | ➖ |
 | MMC (SD card) | 🔜 | 🔜 | 🔜 | ⬜ | ⬜ |
 | eMMC | ➖ | ➖ | ➖ ³ | ⬜ | ⬜ |

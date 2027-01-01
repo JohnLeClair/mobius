@@ -11,23 +11,24 @@ This repository is the **Möbius SDK**: what you need to build a boot image
 for your board from **your own guest OS images** and a TOML configuration,
 using prebuilt Möbius binaries. It contains no Möbius hypervisor source code.
 
-**Status: release 0.2.0** (2026-12-28): release archives for the ZCU102, the
+**Status: release 0.3.0** (2026-12-31): release archives for the ZCU102, the
 Raspberry Pi 4B and the Raspberry Pi 5, in this repository:
-[`releases/v0.2.0/`](releases/v0.2.0/) (with `SHA256SUMS` and the
-[release notes](releases/v0.2.0/RELEASE-NOTES.md)). New in 0.2.0: **device
-pass-through** ([docs/passthrough.md](docs/passthrough.md)): a VM owns a GPIO
-block, an I2C or SPI controller or the Ethernet controller, and Linux's own
-driver runs it. The Möbius binaries are for **evaluation**: you may use, copy
-and share them to try out and evaluate Möbius (their `LICENSES/README.txt`).
-Release 0.1.0 is still in [`releases/v0.1.0/`](releases/v0.1.0/). The Docker
-image will follow.
+[`releases/v0.3.0/`](releases/v0.3.0/) (with `SHA256SUMS` and the
+[release notes](releases/v0.3.0/RELEASE-NOTES.md)). New in 0.3.0: on the
+Raspberry Pi 5, a Linux VM owns **RP1** (the Ethernet, the USB ports and the
+40-pin header's GPIO, I2C and SPI), and on the ZCU102 a VM owns **your IP in
+the PL (FPGA)**, with its DMA behind the SMMU
+([docs/passthrough.md](docs/passthrough.md)). The Möbius binaries are for
+**evaluation**: you may use, copy and share them to try out and evaluate
+Möbius (their `LICENSES/README.txt`). Releases 0.2.0 and 0.1.0 are still in
+[`releases/`](releases/). The Docker image will follow.
 
 ## Quick start: two VMs in QEMU, no board needed
 
 ```bash
 sudo apt install qemu-system-arm device-tree-compiler u-boot-tools
 git clone https://github.com/JohnLeClair/Mobius.git && cd Mobius
-./mobius-build --config examples/zcu102-two-vms.toml --release releases/v0.2.0/mobius-zcu102-0.2.0.tar.gz
+./mobius-build --config examples/zcu102-two-vms.toml --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz
 ./mobius-run-qemu examples/zcu102-two-vms.itb
 ```
 
@@ -52,7 +53,7 @@ install, and the kernel options and Buildroot settings to add in
 `menuconfig`. Copy the two files to `examples/images/linux/`, then:
 
 ```bash
-./mobius-build --config examples/zcu102-two-linux.toml --release releases/v0.2.0/mobius-zcu102-0.2.0.tar.gz
+./mobius-build --config examples/zcu102-two-linux.toml --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz
 ./mobius-run-qemu examples/zcu102-two-linux.itb
 ```
 
@@ -134,7 +135,7 @@ Then:
 ```bash
 export IMAGES=/path/to/your/images          # the examples use $IMAGES/...
 ./mobius-build --config examples/zcu102-two-vms.toml \
-               --release mobius-zcu102-0.2.0.tar.gz \
+               --release mobius-zcu102-0.3.0.tar.gz \
                --fdt system.dtb --out my-system.itb
 ```
 

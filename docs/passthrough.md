@@ -20,7 +20,7 @@ Linux driver's `compatible`, clocks).
 |---|---|
 | ZCU102 (Zynq UltraScale+) | `gpio` (PS GPIO), `i2c0`, `i2c1`, `spi0`, `spi1`, `gem3` (the RJ45 Ethernet, DMA) |
 | Raspberry Pi 4B | `gpio`, `i2c0`, `i2c1` (header pins 3 and 5), `spi0` (header pins 19, 21, 23, 24, 26), `genet` (Ethernet, DMA) |
-| Raspberry Pi 5 | none yet (its GPIO, I2C, SPI and Ethernet are in the RP1 chip, behind PCIe) |
+| Raspberry Pi 5 | `rp1`: all of the RP1 chip (the Ethernet, the USB ports, the 40-pin header's GPIO, UART0, I2C1 and SPI0), to one Linux VM (below) |
 
 ## Configuration
 
@@ -120,6 +120,125 @@ The gateway's kernel needs NAT (`CONFIG_NF_NAT`, `CONFIG_IP_NF_NAT`,
 outside network must not use `lan0`'s range (10.0.0.0/24). On the Pi 4B the
 MAC address is random at each boot.
 
+## The Raspberry Pi 5's RP1
+
+On the Pi 5, the Ethernet, the USB ports and the 40-pin header's devices
+are in RP1, a chip connected to the SoC by PCIe. The `rp1` device gives a
+Linux VM all of it: the PCIe controller it sits behind (PCIe2), MIP0 (which
+turns RP1's PCIe interrupts into SoC interrupts), RP1's registers, and 70
+interrupts (64 of them edge-triggered). The VM's Linux then does what it
+does on a Pi 5 without a hypervisor: it sets up the PCIe link, finds RP1
+(`rp1 0000:01:00.0: chip_id 0x20001927`) and adds RP1's devices.
+
+```toml
+[[vm]]
+name    = "linux0"
+os      = "linux"
+devices = [{ name = "rp1", dts = '&rp1_spi0 { spidev@0 { compatible = "rohm,dh2228fv"; reg = <0>; spi-max-frequency = <1000000>; }; };' }]
+
+[vm.memory]
+phys_base  = 0x5800_0000
+size       = "256M"
+guest_base = 0x5800_0000         # identity mapped: RP1 does DMA without an IOMMU
+```
+
+- **One VM owns all of RP1.** RP1's devices in different VMs come later.
+- **DMA without an IOMMU:** RP1's Ethernet and USB reach memory through
+  PCIe, with no IOMMU in the way. So the VM's RAM must be identity mapped
+  (`mobius-build` checks it), and the VM can reach all memory: trust it as
+  much as Mobius.
+- **`config.txt` needs `pciex4_reset=0`** (`docs/boot-raspberry-pi.md`):
+  the firmware then leaves PCIe2 set up and out of reset, because the VM
+  doesn't own the SoC's reset controller. Linux prints one warning,
+  "missing bridge reset controller", with a backtrace: that is expected.
+- **The device tree:** Mobius writes RP1's nodes (`soc/bcm2712/rp1.dtsi`)
+  and what the Pi 5 board turns on (`board/rpi5/rp1.dtsi`: the Ethernet and
+  its PHY, USB, and the header's UART0, I2C1 and SPI0). Chips on RP1's
+  buses go in the device's `dts` as `&label { ... };` blocks: `&rp1_spi0`,
+  `&rp1_i2c1`, `&rp1_uart0`.
+- **The guest:** the Raspberry Pi kernel (`bcm2712_defconfig`, as
+  `docs/linux-guest.md` says) has the RP1 drivers. Its I2C and SPI drivers
+  are modules: the Buildroot root file system has them.
+- **GPIO:** RP1's pins are `gpiochip` 512 and up. A pin is a GPIO only once
+  its direction is set (RP1's reset state reads 0), as on a Pi 5 without a
+  hypervisor.
+
+What ran on the board: the Ethernet at 1 Gb/s (DHCP, `ping`), a USB 2
+storage device, GPIO17 to GPIO27 through a wire, I2C1 (`i2cdetect`), and
+SPI0 through a MOSI-MISO wire (`spidev_test`). Not tried yet: UART0 on the
+header and a USB 3 device. From release 0.3.0.
+
+## Your IP in the ZynqMP's PL (FPGA)
+
+On the Zynq UltraScale+, a VM can own IP in the programmable logic (PL):
+its registers, its PL-to-PS interrupts and, if it does DMA, its DMA
+through the SMMU. Your design is your own, so its IP isn't in the SoC's
+catalog: describe it in the configuration, in `[device.<name>]` tables with
+the catalog's keys, then name it in the VM's `devices` as usual:
+
+```toml
+[device.pl-gpio]
+node       = "gpio"
+reg        = [[0x8000_0000, 0x1_0000]]   # in a PL window (M_AXI_HPM0_LPD here)
+interrupts = [121]                       # pl_ps_irq0[0]
+compatible = ["xlnx,xps-gpio-1.00.a"]
+clocks     = [["s_axi_aclk", 100_000_000]]
+dt         = { "gpio-controller" = true, "#gpio-cells" = 2, "xlnx,is-dual" = 1 }
+
+[device.pl-cdma]
+node        = "dma"
+reg         = [[0x8001_0000, 0x1_0000]]
+interrupts  = [122]
+compatible  = ["xlnx,axi-cdma-1.00.a"]
+dma         = true
+stream      = 0x0E80                     # S_AXI_HP0_FPD's SMMU stream
+stream_mask = 0x3F                       # its low AXI ID bits
+```
+
+(Shortened: `examples/zcu102-pl.toml` has the full entries, and the CDMA's
+`dma-channel` node, with its interrupt, in linux0's `dts`.)
+
+`mobius-build` checks each register range is in one of the PL's windows
+(`soc/zynqmp/soc.toml`, `[pl]`: M_AXI_HPM0_LPD, M_AXI_HPM0_FPD and
+M_AXI_HPM1_FPD, with their high windows) and each interrupt is a PL-to-PS
+one (INTIDs 121-128 and 136-143), besides the usual checks. A name the
+catalog has already is an error.
+
+- **Registers:** use M_AXI_HPM0_LPD (0x8000_0000-0x9FFF_FFFF) or the high
+  windows. M_AXI_HPM0_FPD's low window (0xA000_0000) is where Mobius puts a
+  VM's virtual devices (virtio), so a device there would clash with them.
+- **The bitstream** goes into `BOOT.BIN` (`docs/boot-zcu102.md`): the FSBL
+  loads it before U-Boot. Build the FSBL and PMU firmware from the same
+  design's XSA (`board/zcu102/pl/fsbl_pmufw.tcl`, with the XSCT of the
+  Vivado that built it).
+- **DMA:** the SMMU gives the IP the VM's DMA space, as for the PS's
+  Ethernet: it reaches only that VM's RAM, at the VM's guest addresses. A
+  PL master's stream ID is its S_AXI port's (UG1085, "System Memory
+  Management Unit") plus its AXI ID bits: give those bits in `stream_mask`.
+
+**A PL DMA master must make non-secure accesses** (AxPROT[1] = 1). The SMMU
+checks only non-secure accesses: a secure one (AxPROT[1] = 0) goes around
+it, to any address in RAM, with no error. Xilinx's DMA IP, such as the AXI
+CDMA, drives AxPROT = 000 (secure). The test design puts
+`board/zcu102/pl/axi_nonsecure.v` between the CDMA and the PS's S_AXI
+port: wires only, with AxPROT[1] set. Do the same in your design, or use IP
+whose AxPROT you can set. Mobius can't see or fix this from software, so
+the bitstream must be trusted as much as Mobius.
+
+The test design, `board/zcu102/pl/mobius_pl_test.tcl` (Vivado, the ZCU102
+board files): an AXI GPIO on the PL's LEDs and DIP switches, and an AXI
+CDMA whose DMA goes through `axi_nonsecure` to S_AXI_HP0_FPD.
+
+```bash
+vivado -mode batch -source board/zcu102/pl/mobius_pl_test.tcl -tclargs pl
+xsct board/zcu102/pl/fsbl_pmufw.tcl pl/mobius_pl.xsa pl-boot
+```
+
+`examples/zcu102-pl.toml` gives its IP to linux0. What ran on the board:
+the LEDs and switches (`devmem`, and libgpiod's `gpiomon` for the switch
+interrupt), Linux's `dmatest` through the CDMA (0 failures), and a CDMA copy
+outside linux0's RAM, which the SMMU stopped. From release 0.3.0.
+
 ## Examples
 
 | Example | What |
@@ -127,6 +246,8 @@ MAC address is random at each boot.
 | `examples/rpi4b-io.toml` | linux0 owns the Pi 4B's GPIO, I2C1 and SPI0 (with an spidev): `gpioset` / `gpioget`, `i2cdetect -y 0`, `spi-pipe` through a MOSI-MISO wire |
 | `examples/zcu102-gateway.toml` | linux0 owns GEM3 (behind the SMMU) and is linux1's gateway |
 | `examples/rpi4b-gateway.toml` | linux0 owns GENET and is linux1's gateway |
+| `examples/rpi5-rp1.toml` | linux0 owns the Pi 5's RP1 (Ethernet, USB, the header's GPIO, I2C1 and SPI0 with an spidev) |
+| `examples/zcu102-pl.toml` | linux0 owns the ZCU102 PL test design's AXI GPIO and AXI CDMA (DMA behind the SMMU) |
 
 What ran on the boards, with images built from the Mobius sources at 0.2.0:
 on the ZCU102, the PS GPIO (the LED DS50, the switch SW19), both I2C buses

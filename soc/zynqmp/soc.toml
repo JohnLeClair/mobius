@@ -35,6 +35,22 @@ phys          = 0xFD80_0000
 stream_groups = 48                   # SMMU_IDR0.NUMSMRG
 contexts      = 16                   # SMMU_IDR1.NUMCB
 
+# The programmable logic (PL): where the PS reaches PL registers, and the PL's
+# interrupts to the PS (UG1085: the address map, the interrupt table). A
+# configuration's own [device.<name>] tables, its hardware design's PL IP
+# (docs/passthrough.md), must lie in these. The Mobius virtual
+# platform puts its virtio devices at 0xA000_0000 and up, in HPM0_FPD's low
+# window: a PL design for Mobius uses HPM0_LPD or HPM1_FPD there instead.
+[pl]
+windows = [[0x8000_0000, 0x2000_0000],       # M_AXI_HPM0_LPD, 512 MiB
+           [0xA000_0000, 0x1000_0000],       # M_AXI_HPM0_FPD, low 256 MiB
+           [0xB000_0000, 0x1000_0000],       # M_AXI_HPM1_FPD, low 256 MiB
+           [0x4_0000_0000, 0x1_0000_0000],   # M_AXI_HPM0_FPD, 4 GiB
+           [0x5_0000_0000, 0x1_0000_0000],   # M_AXI_HPM1_FPD, 4 GiB
+           [0x10_0000_0000, 0x38_0000_0000], # M_AXI_HPM0_FPD, 224 GiB
+           [0x48_0000_0000, 0x38_0000_0000]] # M_AXI_HPM1_FPD, 224 GiB
+interrupts = [[121, 8], [136, 8]]            # pl_ps_irq0[7:0] = SPIs 89-96, pl_ps_irq1[7:0] = SPIs 104-111
+
 [uart.uart0]
 phys  = 0xFF00_0000
 intid = 53                           # SPI 21
@@ -70,6 +86,8 @@ ID_AA64MMFR2_EL1 = 0
 #   clocks      [["name", rate], ...]: its clocks, fixed-clock nodes in the VM's device tree
 #               (a VM can't change clocks: they are what the boot firmware set)
 #   dt          other device tree properties: true (empty), a number, a string, [numbers]
+#   dt_reg      [[base, size], ...]: the device tree's reg, when it is not whole pages (inside reg)
+#   dma_ranges  [[bus, phys, size], ...]: how a DMA device sees memory, if not one to one
 # From the ZynqMP TRM (UG1085) and Linux's zynqmp.dtsi. The clock rates are
 # those of AMD's Vitis ZCU102 base platform (its FSBL sets them up), whose
 # design enables the PS GPIO and I2C0/I2C1 (MIO 14-17) but not SPI0/SPI1: a
@@ -109,6 +127,23 @@ interrupts = [52]                    # SPI 20
 compatible = ["cdns,spi-r1p6"]
 clocks     = [["ref_clk", 214_000_000], ["pclk", 100_000_000]]   # SPIn_REF, LPD_LSBUS
 dt         = { "num-cs" = 1, "#address-cells" = 1, "#size-cells" = 0 }
+
+# The SD card controller SD1 (the ZCU102's SD slot).
+# dma = true (SDMA, ADMA2): on the board the SMMU confines it to its VM's RAM
+# (stream below); in QEMU its VM's RAM must be identity mapped, as for gem3.
+# The generic Arasan driver alone: xlnx,zynqmp-8.9a sets tap delays through
+# the PMU firmware, which a VM can't call (the ones U-Boot set stay). A VM has
+# no regulator to switch the card to 1.8 V: it stays at 3.3 V (no-1-8-v). The
+# card is the boot card; the VM that owns sd1 owns all of it.
+[device.sd1]
+node       = "mmc"                   # its device tree node name
+reg        = [[0xFF17_0000, 0x1000]]
+interrupts = [81]                    # SPI 49
+compatible = ["arasan,sdhci-8.9a"]
+clocks     = [["clk_xin", 187_500_000], ["clk_ahb", 100_000_000]]   # SD1_REF, LPD_LSBUS
+dma        = true
+stream     = 0x871                  # its SMMU stream ID (TBU 2, SD1)
+dt         = { "bus-width" = 4, "no-1-8-v" = true, "disable-wp" = true }
 
 # The Ethernet controller on the ZCU102's RJ45 (pass-through with DMA:
 # docs/passthrough.md). dma = true: it reads and writes memory

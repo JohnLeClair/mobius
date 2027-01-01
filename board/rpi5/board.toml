@@ -31,3 +31,8 @@ base = 0x4000_0000
 size = 0x4000_0000
 
 # QEMU (6.2 here) has no Raspberry Pi 5 machine: this board is tested on hardware only.
+
+# RP1 (soc/bcm2712/soc.toml, device.rp1): what the Pi 5 turns on in it (its
+# Ethernet and PHY, USB, the header's UART0, I2C1 and SPI0): board/rpi5/rp1.dtsi.
+[device.rp1]
+dts_files = ["soc/bcm2712/rp1.dtsi", "board/rpi5/rp1.dtsi"]

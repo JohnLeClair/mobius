@@ -22,7 +22,7 @@
 # Pass-through: docs/passthrough.md.
 #
 # Build:  ./mobius-build --config examples/rpi4b-io.toml \
-#             --release releases/v0.2.0/mobius-rpi4b-0.2.0.tar.gz --out demo.itb --fdt <board.dtb>
+#             --release releases/v0.3.0/mobius-rpi4b-0.3.0.tar.gz --out demo.itb --fdt <board.dtb>
 #
 # Host-physical layout. U-Boot 2025.01 won't load above its ram_top (the end of
 # the first RAM bank), so everything U-Boot places stays in the first bank, clear

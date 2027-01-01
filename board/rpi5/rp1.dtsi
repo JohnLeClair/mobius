@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (c) 2026 John LeClair
+/*
+ * What the Raspberry Pi 5 turns on in RP1 (after soc/bcm2712/rp1.dtsi), for
+ * a Mobius Linux VM that owns the catalog's device rp1. Values from Raspberry
+ * Pi's bcm2712-rpi-5-b.dts and bcm2712-rpi.dtsi (Linux 6.6, GPL-2.0).
+ *
+ *   Ethernet   the RJ45 port: RP1's MAC (cdns,macb), BCM54213PE PHY at MDIO address 1
+ *   USB        both xHCI controllers (the four USB ports)
+ *   UART0      header pins 8 (TX, GPIO 14) and 10 (RX, GPIO 15): /dev/ttyAMA*
+ *   I2C1       header pins 3 (SDA, GPIO 2) and 5 (SCL, GPIO 3), 100 kHz
+ *   SPI0       header pins 19, 21, 23 (GPIO 10, 9, 11), CE0 24 (GPIO 8), CE1 26 (GPIO 7)
+ *   GPIO       the header's other pins (gpiochip: pinctrl-rp1)
+ *
+ * A VM's dts adds to these with &label { ... }; blocks, e.g. an spidev:
+ *   &rp1_spi0 { spidev@0 { compatible = "rohm,dh2228fv"; reg = <0>; spi-max-frequency = <1000000>; }; };
+ */
+
+&pcie2 {
+	brcm,enable-mps-rcb;
+	brcm,vdm-qos-map = <0xbbaa9888>;
+	aspm-no-l0s;
+};
+
+&rp1_gpio {
+	gpio-line-names =
+		"ID_SDA", "ID_SCL", "GPIO2", "GPIO3", "GPIO4", "GPIO5", "GPIO6", "GPIO7",			/* 0-7: the header */
+		"GPIO8", "GPIO9", "GPIO10", "GPIO11", "GPIO12", "GPIO13", "GPIO14", "GPIO15",
+		"GPIO16", "GPIO17", "GPIO18", "GPIO19", "GPIO20", "GPIO21", "GPIO22", "GPIO23",
+		"GPIO24", "GPIO25", "GPIO26", "GPIO27",
+		"PCIE_RP1_WAKE", "FAN_TACH", "HOST_SDA", "HOST_SCL",						/* 28-53: the board's */
+		"ETH_RST_N", "-", "CD0_IO0_MICCLK", "CD0_IO0_MICDAT0", "RP1_PCIE_CLKREQ_N", "-", "CD0_SDA", "CD0_SCL",
+		"CD1_SDA", "CD1_SCL", "USB_VBUS_EN", "USB_OC_N", "RP1_STAT_LED", "FAN_PWM", "CD1_IO0_MICCLK", "2712_WAKE",
+		"CD1_IO1_MICDAT1", "EN_MAX_USB_CUR", "-", "-", "-", "-";
+
+	usb_vbus_pins: usb_vbus_pins {
+		function = "vbus1";
+		pins = "gpio42", "gpio43";
+	};
+};
+
+&rp1_dma {
+	status = "okay";
+};
+
+&rp1_eth {
+	status = "okay";
+	phy-handle = <&phy1>;
+	phy-reset-gpios = <&rp1_gpio 32 1>;		/* GPIO_ACTIVE_LOW */
+	phy-reset-duration = <5>;
+
+	phy1: ethernet-phy@1 {
+		reg = <0x1>;
+		brcm,powerdown-enable;
+	};
+};
+
+&rp1_usb0 {
+	pinctrl-0 = <&usb_vbus_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&rp1_usb1 {
+	status = "okay";
+};
+
+&rp1_uart0 {
+	pinctrl-0 = <&rp1_uart0_14_15>;
+	status = "okay";
+};
+
+&rp1_i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&rp1_i2c1_2_3>;
+	clock-frequency = <100000>;
+	status = "okay";
+};
+
+&rp1_spi0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&rp1_spi0_gpio9 &rp1_spi0_cs_gpio7>;
+	cs-gpios = <&rp1_gpio 8 1>, <&rp1_gpio 7 1>;	/* CE0, CE1: GPIO_ACTIVE_LOW */
+	status = "okay";
+};

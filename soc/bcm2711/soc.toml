@@ -128,3 +128,24 @@ interrupts = [189, 190]              # SPIs 157, 158
 compatible = ["brcm,bcm2711-genet-v5"]
 dma        = true
 dt         = { "#address-cells" = 1, "#size-cells" = 1 }
+
+# The SD card controller EMMC2 (the Pi 4B's SD slot).
+# dma = true (SDMA, ADMA2), and no IOMMU: its VM's RAM must be identity
+# mapped and the VM trusted as much as Mobius. EMMC2 sees memory at other
+# addresses than the CPUs (dma_ranges, from the firmware's device tree): on
+# the BCM2711 B0 (Pi 4B boards up to revision 1.2) it reaches only the first
+# GiB of RAM, at bus address 0xC000_0000, so its VM's RAM must be there. (The
+# C0, from revision 1.4, reaches RAM below 0xFC00_0000 one to one: such a
+# board needs dma_ranges = [[0, 0, 0xFC00_0000]].) The base clock is 100 MHz
+# (its capability register; the firmware sets it). A VM has no regulator to
+# switch the card to 1.8 V (the firmware's GPIO expander): 3.3 V only. The
+# card is the boot card; the VM that owns emmc2 owns all of it.
+[device.emmc2]
+node       = "mmc"                   # its device tree node name
+reg        = [[0xFE34_0000, 0x1000]]
+interrupts = [158]                   # SPI 126
+compatible = ["brcm,bcm2711-emmc2"]
+clocks     = [["", 100_000_000]]     # EMMC2's base clock
+dma        = true
+dma_ranges = [[0xC000_0000, 0x0, 0x4000_0000]]   # B0: bus 0xC000_0000 = the first GiB of RAM
+dt         = { "bus-width" = 4, "no-1-8-v" = true, "broken-cd" = true }

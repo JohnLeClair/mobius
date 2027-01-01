@@ -51,7 +51,8 @@ What the root task logs:
 These messages go to the board's first UART (on these boards, the usual
 console): the console UART itself comes from the DTB.
 
-What the root task checks, besides the format: the board; one VM per core;
+What the root task checks, besides the format: the board; cores in range
+(several VMs may share one);
 priority 1..126 and budget 1..65535 ms; RAM 2 MiB aligned, at least 2 MiB
 and below 4 GiB; image, VMM and ring areas 4 KiB aligned (the rings at most
 64 KiB); console and virtio pages aligned, virtio interrupt 32..95; guest
@@ -171,8 +172,9 @@ Each is mapped into the VM at its own address:
 | Property | Type | Meaning |
 |---|---|---|
 | `dev-name` | string | its name in the board's catalog (`[device.<name>]`) |
-| `mmio` | 2 × 64-bit, 1-4 times | its register ranges: base, size (whole 4 KiB pages, below 4 GiB) |
-| `intids` | 32-bit, 0-4 times | optional: its interrupts (SPI INTIDs) |
+| `mmio` | 2 × 64-bit, 1-4 times | its register ranges: base, size (whole 4 KiB pages, in NOVA's 40-bit guest address space) |
+| `intids` | 32-bit, 0-80 times | optional: its interrupts (SPI INTIDs) |
+| `edge-intids` | 32-bit, 0-80 times | optional: those of `intids` that are edge-triggered (e.g. an MSI controller's outputs); the others are level-triggered |
 | `dma` | empty | present: the device does DMA. Without a stream, the VM's RAM is identity mapped |
 | `stream` | 3 × 32-bit | optional (only with `/iommu`): its stream ID, the SMMU stream match group it takes, and its VM's context bank. The VMM puts the device in the VM's DMA space |
 

@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (c) 2026 John LeClair
+/*
+ * RP1 behind the BCM2712's PCIe2, for a Mobius Linux VM that owns the
+ * catalog's device rp1 (soc/bcm2712/soc.toml, docs/passthrough.md).
+ * tools/novacfg.py writes this file into the VM's device tree after the root
+ * node; a board's file (board/rpi5/rp1.dtsi) and the VM's dts follow it.
+ *
+ * Its nodes and values are Raspberry Pi's (Linux 6.6, GPL-2.0:
+ * arch/arm/boot/dts/broadcom/bcm2712.dtsi, rp1.dtsi, bcm2712-rpi-5-b.dts),
+ * with their dt-bindings names as numbers (the names are in the comments).
+ * The labels are Raspberry Pi's too, so their examples work: &rp1_eth,
+ * &rp1_spi0, &rp1_gpio ...
+ *
+ * Not here (the VM doesn't own them): the SoC's reset controller and the
+ * PCIe calibration block (no resets property: Linux skips them), and RP1's
+ * devices the VM can't use (camera, display, audio, its SD controllers).
+ */
+
+/ {
+	/* RP1's fixed clocks (Raspberry Pi's &clocks node) */
+	clk_xosc: clk-rp1-xosc {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-output-names = "xosc";
+		clock-frequency = <50000000>;
+	};
+
+	macb_pclk: clk-rp1-macb-pclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-output-names = "pclk";
+		clock-frequency = <200000000>;
+	};
+
+	macb_hclk: clk-rp1-macb-hclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-output-names = "hclk";
+		clock-frequency = <200000000>;
+	};
+
+	sdhci_core: clk-rp1-sdhci-core {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-output-names = "core";
+		clock-frequency = <50000000>;
+	};
+
+	/* MIP0: turns an MSI write to PCIe 0xff_ffff_f000 into SPI 128 + n (edge) */
+	mip0: msi-controller@1000130000 {
+		compatible = "brcm,bcm2712-mip-intc";
+		reg = <0x10 0x00130000 0x0 0xc0>;
+		msi-controller;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		brcm,msi-base-spi = <128>;
+		brcm,msi-num-spis = <64>;
+		brcm,msi-offset = <0>;
+		brcm,msi-pci-addr = <0xff 0xfffff000>;
+	};
+
+	/* PCIe2: four lanes, RP1 only. No resets: the VM doesn't own the reset controller */
+	pcie2: pcie@1000120000 {
+		compatible = "brcm,bcm2712-pcie";
+		reg = <0x10 0x00120000 0x0 0x9310>;
+		device_type = "pci";
+		max-link-speed = <2>;
+		#address-cells = <3>;
+		#interrupt-cells = <1>;
+		#size-cells = <2>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 233 4>, <0 234 4>;		/* GIC_SPI, level high */
+		interrupt-names = "pcie", "msi";
+		interrupt-map-mask = <0x0 0x0 0x0 0x7>;
+		interrupt-map = <0 0 0 1 &gic 0 229 4>,
+				<0 0 0 2 &gic 0 230 4>,
+				<0 0 0 3 &gic 0 231 4>,
+				<0 0 0 4 &gic 0 232 4>;
+		msi-controller;
+		msi-parent = <&mip0>;
+
+		/* 16 MiB, 32-bit, not prefetchable, at PCIe 0x0: RP1's BARs (Mobius maps
+		 * these 16 MiB of the window; Raspberry Pi's has ~4 GiB, and 12 GiB more) */
+		ranges = <0x02000000 0x00 0x00000000
+			  0x1f 0x00000000
+			  0x00 0x01000000>;
+
+		/* System RAM at PCIe 0x10_0000_0000 (64 GiB) */
+		dma-ranges = <0x02000000 0x00 0x00000000
+			      0x1f 0x00000000
+			      0x00 0x00400000>,
+			     <0x43000000 0x10 0x00000000
+			      0x00 0x00000000
+			      0x10 0x00000000>;
+
+		brcm,enable-l1ss;
+
+		rp1: rp1 {
+			compatible = "simple-bus";
+			#address-cells = <2>;
+			#size-cells = <2>;
+			#interrupt-cells = <2>;
+			interrupt-controller;
+			interrupt-parent = <&rp1>;
+
+			/* PCIe 0x0 (BAR1) -> RP1 0xc0_4000_0000: RP1's peripherals */
+			ranges = <0xc0 0x40000000
+				  0x02000000 0x00 0x00000000
+				  0x00 0x00400000>;
+
+			dma-ranges =
+				/* RP1 0x1x_xxxx_xxxx -> PCIe 0x1x_xxxx_xxxx (RAM) */
+				<0x10 0x00000000
+				 0x43000000 0x10 0x00000000
+				 0x10 0x00000000>,
+				/* RP1 0xc0_40xx_xxxx -> PCIe 0x0: RP1's DMA reaches RP1's own devices */
+				<0xc0 0x40000000
+				 0x02000000 0x00 0x00000000
+				 0x00 0x00400000>,
+				/* RP1 0x0x_xxxx_xxxx -> PCIe 0x1x_xxxx_xxxx (RAM) */
+				<0x00 0x00000000
+				 0x02000000 0x10 0x00000000
+				 0x10 0x00000000>;
+
+			rp1_clocks: clocks@c040018000 {
+				compatible = "raspberrypi,rp1-clocks";
+				#clock-cells = <1>;
+				reg = <0xc0 0x40018000 0x0 0x10038>;
+				clocks = <&clk_xosc>;
+
+				assigned-clocks = <&rp1_clocks 0>,	/* RP1_PLL_SYS_CORE */
+						  <&rp1_clocks 1>,	/* RP1_PLL_AUDIO_CORE */
+						  <&rp1_clocks 3>,	/* RP1_PLL_SYS */
+						  <&rp1_clocks 9>,	/* RP1_PLL_SYS_SEC */
+						  <&rp1_clocks 4>,	/* RP1_PLL_AUDIO */
+						  <&rp1_clocks 10>,	/* RP1_PLL_AUDIO_SEC */
+						  <&rp1_clocks 12>,	/* RP1_CLK_SYS */
+						  <&rp1_clocks 6>,	/* RP1_PLL_SYS_PRI_PH */
+						  <&rp1_clocks 13>,	/* RP1_CLK_SLOW_SYS */
+						  <&rp1_clocks 31>,	/* RP1_CLK_SDIO_TIMER */
+						  <&rp1_clocks 32>,	/* RP1_CLK_SDIO_ALT_SRC */
+						  <&rp1_clocks 29>;	/* RP1_CLK_ETH_TSU */
+				assigned-clock-rates = <1000000000>,
+						       <1536000000>,
+						       <200000000>,
+						       <125000000>,
+						       <61440000>,
+						       <192000000>,
+						       <200000000>,
+						       <100000000>,
+						       <50000000>,	/* must match the XOSC */
+						       <1000000>,
+						       <200000000>,
+						       <50000000>;
+			};
+
+			rp1_uart0: serial@c040030000 {
+				compatible = "arm,pl011-axi";
+				reg = <0xc0 0x40030000 0x0 0x100>;
+				interrupts = <25 4>;			/* RP1_INT_UART0, level high */
+				clocks = <&rp1_clocks 15>, <&rp1_clocks 6>;	/* RP1_CLK_UART, RP1_PLL_SYS_PRI_PH */
+				clock-names = "uartclk", "apb_pclk";
+				dmas = <&rp1_dma 0x1a>, <&rp1_dma 0x19>;	/* RP1_DMA_UART0_TX, _RX */
+				dma-names = "tx", "rx";
+				pinctrl-names = "default";
+				arm,primecell-periphid = <0x00541011>;
+				uart-has-rtscts;
+				cts-event-workaround;
+				skip-init;
+				status = "disabled";
+			};
+
+			rp1_spi0: spi@c040050000 {
+				compatible = "snps,dw-apb-ssi";
+				reg = <0xc0 0x40050000 0x0 0x130>;
+				interrupts = <19 4>;			/* RP1_INT_SPI0 */
+				clocks = <&rp1_clocks 12>;		/* RP1_CLK_SYS */
+				clock-names = "ssi_clk";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				num-cs = <2>;
+				dmas = <&rp1_dma 0xd>, <&rp1_dma 0xc>;	/* RP1_DMA_SPI0_TX, _RX */
+				dma-names = "tx", "rx";
+				status = "disabled";
+			};
+
+			rp1_i2c1: i2c@c040074000 {
+				compatible = "snps,designware-i2c";
+				reg = <0xc0 0x40074000 0x0 0x1000>;
+				interrupts = <8 4>;			/* RP1_INT_I2C1 */
+				clocks = <&rp1_clocks 12>;		/* RP1_CLK_SYS */
+				i2c-scl-rising-time-ns = <65>;
+				i2c-scl-falling-time-ns = <100>;
+				status = "disabled";
+			};
+
+			rp1_gpio: gpio@c0400d0000 {
+				compatible = "raspberrypi,rp1-gpio";
+				reg = <0xc0 0x400d0000 0x0 0xc000>,
+				      <0xc0 0x400e0000 0x0 0xc000>,
+				      <0xc0 0x400f0000 0x0 0xc000>;
+				interrupts = <0 4>, <1 4>, <2 4>;	/* RP1_INT_IO_BANK0..2 */
+				gpio-controller;
+				#gpio-cells = <2>;
+				interrupt-controller;
+				#interrupt-cells = <2>;
+
+				rp1_uart0_14_15: rp1_uart0_14_15 {
+					pin_txd {
+						function = "uart0";
+						pins = "gpio14";
+						bias-disable;
+					};
+
+					pin_rxd {
+						function = "uart0";
+						pins = "gpio15";
+						bias-pull-up;
+					};
+				};
+
+				rp1_i2c1_2_3: rp1_i2c1_2_3 {
+					function = "i2c1";
+					pins = "gpio2", "gpio3";
+					drive-strength = <12>;
+					bias-pull-up;
+				};
+
+				rp1_spi0_gpio9: rp1_spi0_gpio9 {
+					function = "spi0";
+					pins = "gpio9", "gpio10", "gpio11";
+					bias-disable;
+					drive-strength = <12>;
+					slew-rate = <1>;
+				};
+
+				rp1_spi0_cs_gpio7: rp1_spi0_cs_gpio7 {
+					function = "spi0";
+					pins = "gpio7", "gpio8";
+					bias-pull-up;
+				};
+			};
+
+			rp1_eth: ethernet@c040100000 {
+				compatible = "cdns,macb";
+				reg = <0xc0 0x40100000 0x0 0x4000>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				interrupts = <6 4>;			/* RP1_INT_ETH */
+				clocks = <&macb_pclk>, <&macb_hclk>, <&rp1_clocks 29>;	/* RP1_CLK_ETH_TSU */
+				clock-names = "pclk", "hclk", "tsu_clk";
+				phy-mode = "rgmii-id";
+				cdns,aw2w-max-pipe = /bits/ 8 <8>;
+				cdns,ar2r-max-pipe = /bits/ 8 <8>;
+				cdns,use-aw2b-fill;
+				local-mac-address = [00 00 00 00 00 00];	/* the firmware fills it in on a Pi; here Linux picks a random one */
+				status = "disabled";
+			};
+
+			rp1_dma: dma@c040188000 {
+				compatible = "snps,axi-dma-1.01a";
+				reg = <0xc0 0x40188000 0x0 0x1000>;
+				interrupts = <40 4>;			/* RP1_INT_DMA */
+				clocks = <&sdhci_core>, <&rp1_clocks 12>;	/* RP1_CLK_SYS */
+				clock-names = "core-clk", "cfgr-clk";
+				#dma-cells = <1>;
+				dma-channels = <8>;
+				snps,dma-masters = <1>;
+				snps,dma-targets = <64>;
+				snps,data-width = <4>;			/* (8 << 4) == 128 bits */
+				snps,block-size = <0x40000 0x40000 0x40000 0x40000 0x40000 0x40000 0x40000 0x40000>;
+				snps,priority = <0 1 2 3 4 5 6 7>;
+				snps,axi-max-burst-len = <8>;
+				status = "disabled";
+			};
+
+			rp1_usb0: usb@c040200000 {
+				compatible = "snps,dwc3";
+				reg = <0xc0 0x40200000 0x0 0x100000>;
+				dr_mode = "host";
+				usb3-lpm-capable;
+				snps,axi-pipe-limit = /bits/ 8 <8>;
+				snps,dis_rxdet_inp3_quirk;
+				snps,parkmode-disable-ss-quirk;
+				snps,parkmode-disable-hs-quirk;
+				snps,parkmode-disable-fsls-quirk;
+				snps,tx-max-burst = /bits/ 8 <8>;
+				snps,tx-thr-num-pkt = /bits/ 8 <2>;
+				interrupts = <31 1>;			/* RP1_INT_USBHOST0_0, edge rising */
+				status = "disabled";
+			};
+
+			rp1_usb1: usb@c040300000 {
+				compatible = "snps,dwc3";
+				reg = <0xc0 0x40300000 0x0 0x100000>;
+				dr_mode = "host";
+				usb3-lpm-capable;
+				snps,axi-pipe-limit = /bits/ 8 <8>;
+				snps,dis_rxdet_inp3_quirk;
+				snps,parkmode-disable-ss-quirk;
+				snps,parkmode-disable-hs-quirk;
+				snps,parkmode-disable-fsls-quirk;
+				snps,tx-max-burst = /bits/ 8 <8>;
+				snps,tx-thr-num-pkt = /bits/ 8 <2>;
+				interrupts = <36 1>;			/* RP1_INT_USBHOST1_0, edge rising */
+				status = "disabled";
+			};
+		};
+	};
+};

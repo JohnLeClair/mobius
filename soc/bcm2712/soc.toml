@@ -52,3 +52,58 @@ ID_AA64ISAR1_EL1 = 0
 ID_AA64MMFR0_EL1 = 0x0000_0000_0000_1122  # 40-bit PA (the A76's), 16-bit ASID, mixed endian, 4K + 64K granules (verify)
 ID_AA64MMFR1_EL1 = 0
 ID_AA64MMFR2_EL1 = 0
+
+# Devices a VM can own (pass-through: docs/passthrough.md; keys as in
+# soc/zynqmp/soc.toml). The BCM2712's peripherals are above 4 GiB, at
+# 0x10_0000_0000 and up (in NOVA's 40-bit guest address space), and its
+# interrupts go beyond INTID 255.
+#
+# The SD card controller SDIO1 (the Pi 5's SD slot).
+# One page: its host and cfg registers (dt_reg: the device tree's exact
+# windows in it, which the driver maps one by one). The driver's busisol and lcpll words
+# are only for SD Express cards, and busisol's page holds the SoC's reset
+# controller: a VM never gets them. dma = true (SDMA, ADMA2) and no IOMMU in
+# front of it: its VM's RAM must be identity mapped and the VM trusted as much
+# as Mobius (it reaches RAM one to one). The 200 MHz clock is a fixed clock in
+# Raspberry Pi's device tree too. Card detection and the 1.8 V regulator are
+# GPIOs (gio_aon) a VM doesn't own: broken-cd (Linux polls) and 3.3 V only.
+# The card is the boot card; the VM that owns sdio1 owns all of it.
+# sdhci-caps-mask and mmc-ddr-3_3v are from bcm2712.dtsi. pinctrl-0 is empty:
+# a VM has no pin controller, and the Raspberry Pi kernel's sdhci-brcmstb
+# (6.6) uses devm_pinctrl_get's error as a pointer when a node has no
+# pinctrl-0 at all; an empty one gives a dummy "default" state instead.
+[device.sdio1]
+node       = "mmc"                   # its device tree node name
+reg        = [[0x10_00FF_F000, 0x1000]]
+dt_reg     = [[0x10_00FF_F000, 0x260], [0x10_00FF_F400, 0x200]]   # host, cfg: the driver maps each (in that page)
+interrupts = [305]                   # SPI 273
+compatible = ["brcm,bcm2712-sdhci"]
+clocks     = [["", 200_000_000]]     # clk_emmc2
+dma        = true
+dt         = { "bus-width" = 4, "no-1-8-v" = true, "broken-cd" = true, "sdhci-caps-mask" = [0xC000, 0], "mmc-ddr-3_3v" = true, "pinctrl-names" = "default", "pinctrl-0" = true }
+
+# RP1, the Pi 5's I/O chip, on PCIe2 (docs/passthrough.md): its GPIO,
+# I2C, SPI, UARTs, Ethernet and USB. The VM's Linux runs it all: pcie-brcmstb
+# sets up the root complex and brings the link up, irq-bcm2712-mip sets up
+# MIP0 (it turns RP1's MSI-X writes into SPIs 128..191), and the rp1 driver
+# adds RP1's devices from the device tree (dts_files: the PCIe2 node with RP1's
+# node in it, MIP0, RP1's fixed clocks).
+# - reg: the root complex (0x9310 bytes), MIP0's page, and 16 MiB of PCIe2's
+#   outbound window, where Linux places RP1's BARs (BAR1, at PCIe 0x0, is
+#   RP1's peripherals).
+# - Interrupts: MIP0's 64 outputs (edge, INTIDs 160..223; RP1 uses 61), and
+#   PCIe2's INTA-D, "pcie" and "msi" (level, SPIs 229..234).
+# - dma: RP1's DMA reaches RAM through PCIe2's inbound window (PCIe
+#   0x10_0000_0000 -> RAM 0x0), with no IOMMU: identity-mapped RAM, and the
+#   VM trusted as much as Mobius (it also programs that window).
+# - The VM doesn't get the SoC's reset controller (bcm_reset) or the PCIe/SATA
+#   calibration block (pcie_rescal): both are shared with other blocks. So
+#   PCIe2 must be out of reset when Linux starts: board/rpi5/board.mk puts
+#   pciex4_reset=0 in config.txt (the firmware leaves PCIe2 set up). Linux then
+#   warns once: "missing bridge reset controller".
+[device.rp1]
+reg             = [[0x10_0012_0000, 0xA000], [0x10_0013_0000, 0x1000], [0x1F_0000_0000, 0x0100_0000]]
+interrupts      = [261, 262, 263, 264, 265, 266]   # SPIs 229-232 (INTA-D), 233 (pcie), 234 (msi)
+edge_interrupts = [[160, 64]]                      # MIP0: SPIs 128..191
+dma             = true
+dts_files       = ["soc/bcm2712/rp1.dtsi"]

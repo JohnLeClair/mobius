@@ -30,3 +30,4 @@ qemu_serial = 1
 [qemu]
 machine = "xlnx-zcu102,virtualization=on"
 memory  = "4G"
+sd_drive = "if=sd,index=1"       # the SD card slot (SD1): make qemu QEMU_SD=card.img

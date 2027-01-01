@@ -1,0 +1,88 @@
+# -----------------------------------------------------------------------------
+# Example: two FreeRTOS VMs sharing one core -- Xilinx ZCU102 (Zynq UltraScale+ MPSoC)
+#
+# The example images in images/ (images/LICENSE.txt): freertos0 is a shell with
+# a few demo tasks, freertos1 a sensor sampler and reporter. They are built for
+# the Mobius virtual platform, not for a board: the same two images run on every
+# board Mobius supports. Runs on the board, and in QEMU's ZCU102 model with mobius-run-qemu
+# (README.md, "Quick start"): the same image for both.
+#
+# Both VMs are on core 1. NOVA runs them by priority, and VMs of the same
+# priority (here both 64) take turns, each for its budget (10 ms). A VM that
+# waits (WFI, as an idle FreeRTOS does) gives the core to the other at once.
+# These two mostly wait, so both keep their timing: freertos0's heartbeat
+# shows its ticks keeping up with the counter. A VM that never waits makes
+# the other's timer interrupts late by up to its budget; a higher-priority
+# VM that never waits keeps the core. README.md, "Sharing a core".
+# From release 0.3.0 (core sharing).
+#
+# Build:  ./mobius-build --config examples/zcu102-shared-core.toml \
+#             --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz --out demo.itb [--fdt <board.dtb>]
+#
+# Addresses are host-physical unless stated otherwise.
+# Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".
+#
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "zcu102"                 # board/zcu102/ (NOVA BOARD=, UARTs, GIC: board/zcu102/board.toml)
+cpus  = 4                        # Cortex-A53 cores present
+
+[[platform.ram]]                 # DDR banks that partitions may use (repeat for more banks)
+base = 0x0000_0000
+size = "2G"
+
+[nova]
+load_addr = 0x7c00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""                   # NOVA options: nosmmu, nouart, ... (space separated)
+
+[boot]
+image_addr = 0x1000_0000         # where U-Boot / QEMU places build/mobius.bin (2 MiB aligned)
+# fit_addr = 0x2000_0000          # where U-Boot loads the single image mobius.itb (make fit; default)
+
+[vmm]
+console = "uart0"                # serialized console for all VMs (output + keyboard input): uart0 | uart1 | none
+
+# [debug]
+# gdb    = "uart1"               # gdb stub on this UART (115200 8N1): uart1 | none. QEMU: TCP port 1234
+# gdb_vm = "freertos0"           # VM gdb attaches to first (default: the first VM)
+
+# One [[vm]] table per VM (several may share a core). Its [vm.memory] and [vm.console]
+# sub-tables follow it. See config/zcu102-two-vms.toml.
+[[vm]]
+name       = "freertos0"         # also the image file name: build/freertos0.img
+cpu        = 1                   # physical core the guest vCPU is pinned to (VMs may share one)
+priority   = 64                  # NOVA scheduling priority (1..126; root task uses 127)
+budget_ms  = 10                  # NOVA scheduling budget (time slice)
+image      = "images/freertos0.img"   # the shell and demo tasks
+image_addr = 0x1100_0000         # where U-Boot / QEMU places build/freertos0.img (4 KiB aligned)
+
+[vm.memory]
+phys_base  = 0x4000_0000         # host-physical base of the guest RAM
+size       = "16M"               # amount of RAM handed to the guest
+guest_base = 0x4000_0000         # guest-physical address of that RAM (default: phys_base)
+
+[vm.console]                     # guest consoles: virtio-console (log port 0, shell port 1) + early vUART
+guest_addr = 0xff00_0000         # guest-physical address of the (output-only) virtual Cadence UART
+virtio_addr = 0xa000_0000        # guest-physical address of the virtio-console device (virtio-mmio)
+virtio_irq  = 80                 # its interrupt (INTID, SPI 48)
+backend    = "uart0"             # must equal vmm.console (all VMs share the serialized console)
+prefix     = true                # prefix each guest line with "[<name>] "
+
+[[vm]]
+name       = "freertos1"
+cpu        = 1                   # the same core as freertos0: they take turns
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos1.img"   # the sensor sampler and reporter
+image_addr = 0x1200_0000         # build/freertos1.img goes here
+
+[vm.memory]
+phys_base  = 0x4200_0000         # right after freertos0's 16 MiB
+size       = "16M"
+guest_base = 0x4000_0000         # each VM has its own guest-physical space: same layout as freertos0
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"             # shares the serialized console with freertos0 (lines are prefixed)
+prefix     = true

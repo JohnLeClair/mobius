@@ -3,7 +3,7 @@
 
 Möbius is a hypervisor for Arm boards, built on the
 [NOVA microhypervisor](https://github.com/udosteinberg/NOVA). It splits a
-board into isolated virtual machines, one per CPU core: FreeRTOS, bare-metal
+board into isolated virtual machines, each on a CPU core (VMs may share one): FreeRTOS, bare-metal
 and Linux guests run side by side, each with its own VMM, a shared serial
 console, and optional virtual sockets (vsock) between VMs.
 
@@ -71,6 +71,26 @@ linux0# echo hello | socat - VSOCK-CONNECT:4:5000
 `Ctrl-]` `n` shows each network adapter's traffic.
 `examples/rpi4b-two-linux.toml` and `examples/rpi5-two-linux.toml` are the
 same system on the Raspberry Pis.
+
+### Sharing a core
+
+Several VMs may have the same `cpu`, so a board can run more VMs than it
+has cores. `examples/<board>-shared-core.toml` puts freertos0 and freertos1
+on core 1 (from release 0.3.0):
+
+```bash
+./mobius-build --config examples/zcu102-shared-core.toml --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz
+./mobius-run-qemu examples/zcu102-shared-core.itb
+```
+
+NOVA runs the VMs on a core by `priority`. VMs of the same priority take
+turns, each for its `budget_ms`, and a VM that waits (an idle FreeRTOS or
+Linux) gives the core to the others at once. A higher-priority VM that
+never waits keeps the core. What a VM notices is that its timer interrupts
+can be late, by up to the budgets of the other ready VMs on the core; with
+mostly idle VMs that is small. To keep one VM's timer on time next to a busy
+VM, give the busy VM a budget shorter than the other's tick period, or the
+VM that must stay on time a higher priority.
 
 ## A real-world example
 

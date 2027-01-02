@@ -34,6 +34,7 @@ A box is ticked when the feature has run on that board, not just built.
 | Docker (containers) in a Linux VM | ⬜ ⁸ | ⬜ ⁸ | ⬜ ⁸ | ⬜ | ⬜ |
 | **Bare-metal and RTOS VMs** | | | | | |
 | Native virtual platform (a board's native image runs in a VM, unchanged) | ⬜ ¹³ | ⬜ | ⬜ | ⬜ | ⬜ |
+| Single-image FreeRTOS (one build runs in VMs on every board, GICv2 or GICv3) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 | **Simple pass-through** | | | | | |
 | GPIO | ✅ | ✅ | ✅ ¹ | ⬜ | ⬜ |
 | SPI | 🟡 ⁷ | ✅ | ✅ ¹ | ⬜ | ⬜ |
@@ -279,6 +280,27 @@ run in a VM as well, with nothing to configure:
   in a VM or natively).
 Linux needs none of this: it finds its hardware in the device tree that
 Möbius writes, and the board's own kernel runs with the virtio options.
+
+**Single-image FreeRTOS.** Today a FreeRTOS application is built twice, once
+for each flavor of the virtual platform: `vplat-gicv2-16M` for VMs on the
+Zynq UltraScale+, the Raspberry Pis and `qemu-virt`, and `vplat-gicv3-16M`
+for VMs on the TI AM62x and `qemu-virt-gicv3`. The two builds differ only in
+how they drive the GIC (GICv2's memory-mapped CPU interface, or GICv3's
+system registers and redistributor); every other address is the same. With
+this feature, one build runs in a VM on every board:
+- **The guest picks its GIC at start-up:** before it touches the GIC, the
+  FreeRTOS port layer (`port_nova.c` in mobius-guests) reads one register
+  (`ID_AA64PFR0_EL1.GIC`, or the distributor's `GICD_PIDR2`) and uses the
+  matching code path from then on. The interrupt entry code (the port's
+  `portASM.S`, which picks its GIC instructions at compile time today) gets
+  the same run-time choice.
+- **Möbius doesn't change:** the VMM already answers those registers for
+  the VM's GIC flavor.
+- **One image in the SDK:** `examples/images/` holds one `freertos0.img`
+  and `freertos1.img` for all boards, with no `gicv3/` folder.
+- **The limits stay:** the image is built for the Möbius virtual platform
+  (in a VM, not natively; that is the native virtual platform above), and
+  for one guest RAM size (16 MiB at 0x4000_0000).
 
 **Pass-through** gives one VM a real device: the device's registers are
 mapped into that VM, and its interrupts go to that VM. The VM's own driver

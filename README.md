@@ -1,4 +1,6 @@
 <!-- Copyright (c) 2026 John LeClair -->
+<p align="center"><img src="docs/images/mobius-banner.svg" alt="Möbius" width="900"></p>
+
 # Möbius SDK
 
 Möbius is a hypervisor for Arm boards, built on the
@@ -6,6 +8,16 @@ Möbius is a hypervisor for Arm boards, built on the
 board into isolated virtual machines, each on a CPU core (VMs may share one): FreeRTOS, bare-metal
 and Linux guests run side by side, each with its own VMM, a shared serial
 console, and optional virtual sockets (vsock) between VMs.
+
+<p align="center"><img src="docs/images/mobius-stack.svg" alt="The Möbius stack: guest VMs on top, Möbius Vanguard below them, one VMM per VM and the root task, the NOVA microhypervisor, the board" width="860"></p>
+
+Each VM has its own VMM, and the VMMs and the root task run unprivileged,
+on top of NOVA: only NOVA runs at EL2. **Möbius Vanguard**, the security
+layer planned between the guests and Möbius, guards what runs inside each
+VM from below: verified boot, guest code integrity, a guard on the
+registers that control memory protection, a policy on which VMs may talk,
+and an audit log with responses. Its features are in
+[ROADMAP.md](ROADMAP.md#möbius-vanguard).
 
 This repository is the **Möbius SDK**: what you need to build a boot image
 for your board from **your own guest OS images** and a TOML configuration,
@@ -189,6 +201,8 @@ Möbius runs today on:
 | AMD Xilinx ZCU102 | Zynq UltraScale+ MPSoC (4x Cortex-A53) | FreeRTOS, bare metal, Linux |
 | Raspberry Pi 4 Model B | Broadcom BCM2711 (4x Cortex-A72) | FreeRTOS, Linux |
 | Raspberry Pi 5 | Broadcom BCM2712 (4x Cortex-A76) | FreeRTOS, Linux |
+| BeaglePlay | TI AM625 (4x Cortex-A53) | FreeRTOS, Linux |
+| QEMU virt machine | (GICv2 or GICv3) | FreeRTOS, Linux |
 
 What comes next (using all of the RAM, more pass-through) is in
 [ROADMAP.md](ROADMAP.md), with a chart of what is done on each board.

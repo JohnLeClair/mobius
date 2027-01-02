@@ -48,6 +48,21 @@ A box is ticked when the feature has run on that board, not just built.
 | RP1 devices in different VMs | ➖ | ➖ | ⬜ ¹ | ➖ | ➖ |
 | MMC (SD card) | ✅ | ✅ | ✅ | ⬜ | ⬜ |
 | eMMC | ➖ | ➖ | ➖ ³ | ⬜ | ⬜ |
+| 🛡️ **MÖBIUS VANGUARD: security** ([what it is](#möbius-vanguard)) 🛡️ | | | | | |
+| 🛡️ Verified boot of every VM (signed images and configuration) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Measured boot (remote attestation) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Guest kernel code integrity | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Read-only after boot | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ System register guard | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Execution allow-list | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Communication policy between VMs | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Secure-side DMA enforcement (PL) | ⬜ | ➖ | ➖ | ➖ | ➖ |
+| 🛡️ Security events and audit log | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Response policies (log, stop, restart, cut off) | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Health watchdog | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Timing isolation | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Production lockdown | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
+| 🛡️ Signed updates with rollback | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
 
 ¹ On the Pi 5, these controllers are in the RP1 chip, which is connected
 to the BCM2712 over PCIe. A Linux VM owns RP1 as one device, with all of

@@ -19,9 +19,9 @@ A box is ticked when the feature has run on that board, not just built.
 | **Boot** | | | | | |
 | UEFI boot | | ⬜ | ⬜ | | |
 | **Virtual devices** | | | | | |
-| virtio-console | ✅ | ✅ | ✅ | ⬜ | ⬜ |
-| virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ | ⬜ | ⬜ |
-| Virtual network adapters (virtio-net) between VMs | ✅ | ✅ | ✅ | ⬜ | ⬜ |
+| virtio-console | ✅ | ✅ | ✅ | 🔜 | ⬜ |
+| virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ | 🔜 | ⬜ |
+| Virtual network adapters (virtio-net) between VMs | ✅ | ✅ | ✅ | 🔜 | ⬜ |
 | Virtual network adapters to the board's network | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
 | **CPUs** | | | | | |
 | VMs with more than one core | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -64,11 +64,14 @@ Compute Module 4 and TI AM62x boards.
 ⁶ Zynq UltraScale+ MPSoC devices in general: Mobius uses what they share
 (the Cortex-A53 cores, the GIC, the UARTs). Tested on the AMD Xilinx
 ZCU102; the release archive is built for it (`mobius-zcu102`).
-⁹ The AM62x (four Cortex-A53 cores) has a GICv3 interrupt controller
-without the GICv2 compatibility Möbius's virtual platform uses today, so it
-needs a virtual GICv3 first. Its clocks and power go through TI's system
-firmware (TI-SCI), which the boot firmware sets up for the VMs' devices, as
-on the Zynq UltraScale+. It has no PCIe.
+⁹ The AM62x (four Cortex-A53 cores) has a GICv3 interrupt controller, so
+its VMs get Möbius's virtual GICv3: Linux sees an `arm,gic-v3`, and FreeRTOS
+images are built for the GICv3 flavor of the virtual platform. Run on the
+BeaglePlay (AM625, a GP part) with its own boot chain (U-Boot at EL2): FreeRTOS
+VMs, Linux VMs, and two Linux VMs with vsock and a virtual network between
+them. Its clocks and power go through TI's system firmware (TI-SCI), which the
+boot firmware sets up for the VMs' devices, as on the Zynq UltraScale+. It
+has no PCIe.
 ¹⁰ HS (high-security) AM62x parts boot only images signed with the
 product's own keys: Möbius's boot image is signed for them in the same boot
 chain.
@@ -132,10 +135,10 @@ example Ubuntu's `qemu-system-arm` package), no vendor tools.
 |---|:-:|
 | `mobius-run-qemu`: run a Möbius image in QEMU | ✅ |
 | ZCU102 releases in QEMU's ZCU102 model | ✅ |
-| `qemu-virt` board: QEMU's generic `virt` machine (GICv2) | ⬜ |
-| `qemu-virt-gicv3` board: `virt` with a GICv3 | ⬜ ⁵ |
+| `qemu-virt` board: QEMU's generic `virt` machine (GICv2) | 🔜 |
+| `qemu-virt-gicv3` board: `virt` with a GICv3 | 🔜 ⁵ |
 
-⁵ Needs the virtual GICv3 that the TI AM62x boards need too.
+⁵ With Möbius's virtual GICv3, the same as the TI AM62x boards' VMs get.
 
 **`mobius-run-qemu`.** A command in the SDK that boots the image
 `mobius-build` made in QEMU, the way U-Boot's `bootm` would on the board:

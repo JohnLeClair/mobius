@@ -339,3 +339,67 @@ has an IOMMU in front of the device (the ZynqMP's SMMU), Möbius uses it to
 enforce that. Where there is none, the device could reach any memory, so it
 should only go to a VM you trust as much as the hypervisor; the docs will
 say which devices on which boards that applies to.
+
+## Möbius Vanguard
+
+Möbius Vanguard is the security layer of Möbius: protection that runs below
+the guests, in the hypervisor and the VMMs, so a guest can't turn it off,
+even after an attacker takes over the guest's kernel. It watches and
+enforces from outside the guest, with no agent inside it and no change to
+the guest's code, so it works the same for Linux, FreeRTOS and bare-metal
+VMs. Möbius already gives the base it builds on: the NOVA microhypervisor
+is small, each VM has its own VMM, each VM's memory and devices are its
+own (checked when the configuration is built), and DMA is limited to the
+VM's RAM where the SoC has an IOMMU. Vanguard adds guarding what runs
+inside each VM, proving what was booted, and acting when something goes
+wrong.
+
+Security features to implement:
+
+- **Verified boot of every VM:** Möbius checks a signature on each guest
+  image, and on the configuration, before it starts a VM, with the keys
+  the board's own secure boot uses (the AM62x HS parts, the ZynqMP's
+  secure boot). An image that doesn't match doesn't run.
+- **Measured boot:** Möbius records a hash of each image and of the
+  configuration, so a remote server can check what the board booted
+  (remote attestation).
+- **Guest kernel code integrity:** the guest kernel's code pages are
+  mapped execute-only from below (in the second stage of address
+  translation), and its data pages never executable. A guest that tries
+  to change its kernel code, or run code from data, is stopped, even with
+  full control of its own page tables.
+- **Read-only after boot:** guest memory that must not change once the
+  guest is up (the kernel's read-only data, its exception vectors, its
+  system call table) is locked from below.
+- **System register guard:** the VMM traps and checks guest writes to the
+  registers that control memory protection (turning off the MMU or WXN,
+  moving the exception vectors), and refuses the ones the policy forbids.
+- **Execution allow-list:** only known code runs in a guest: each code page
+  is checked against a list of hashes (for Linux: the kernel and its
+  modules) the first time it is executed.
+- **Communication policy:** the configuration says which VMs may talk to
+  which (virtio-vsock ports, virtual network links); everything else is
+  blocked in the VMMs, not in the guests.
+- **Secure-side DMA enforcement:** on the Zynq UltraScale+, programmable
+  logic DMA is limited to its VM's memory even when it makes secure
+  accesses (with the SMMU's secure side or the DDR memory protection
+  units), not only when it is non-secure.
+- **Security events and audit log:** every violation (a blocked write, an
+  unknown code page, a refused register write, a blocked connection) is
+  recorded by Möbius in a log the guests can't change, and can be sent to
+  a monitoring VM or a remote server.
+- **Response policies:** per VM, the configuration says what happens on a
+  violation: log only, stop the VM, restart it from its verified image, or
+  cut it off from the other VMs and the network.
+- **Health watchdog:** Möbius restarts a VM that stops responding (no
+  heartbeat), so one failed or attacked VM doesn't take its service down
+  for good.
+- **Timing isolation:** VMs that handle secrets get cores of their own
+  (no core sharing), which limits what another VM can learn from shared
+  caches and timing.
+- **Production lockdown:** a release build turns off debug access (the
+  GDB stub, the debug console) and rejects configurations that would turn
+  it back on.
+- **Signed updates with rollback:** new guest images are installed only
+  when their signature checks, into a second slot, with a fallback to the
+  last good image if the new one doesn't come up.

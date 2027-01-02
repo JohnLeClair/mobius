@@ -1,0 +1,26 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# QEMU's "virt" machine, 4x Cortex-A53, 2 GiB: a test board (soc/qemu-virt/).
+#
+# Board data for tools/novacfg.py (selected by platform.board = "qemu-virt").
+# Runs only in QEMU: make qemu and the QEMU tests, or mobius-run-qemu.
+# -----------------------------------------------------------------------------
+
+[board]
+description = "QEMU virt machine (4x Cortex-A53, 2 GiB)"
+soc         = "qemu-virt"            # soc/qemu-virt/soc.toml
+nova_board  = "qemu"                 # NOVA's BOARD= value (upstream NOVA)
+
+# RAM: QEMU's virt machine puts it at 0x4000_0000 (-m 2G).
+[[board.ram]]
+base = 0x4000_0000
+size = "2G"
+
+[uart.uart0]
+qemu_serial = 0
+
+# virtualization=on: EL2 for NOVA; secure=off: QEMU starts the cores at EL2.
+[qemu]
+machine = "virt,virtualization=on,secure=off,gic-version=2"
+args    = "-cpu cortex-a53 -smp 4"
+memory  = "2G"

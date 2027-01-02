@@ -1,0 +1,46 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# BeagleBoard.org BeaglePlay: TI AM625 (AM62x), 2 GiB DDR4, GP part.
+#
+# Board data for tools/novacfg.py (selected by platform.board = "beagleplay").
+# What every AM62x board shares (cores, GIC, the 16550 UARTs, ID registers) is
+# in soc/am62x/; this file adds NOVA's board name, the BeaglePlay's RAM and
+# its console UART. Booting it: docs/boot-beagleplay.md (the SDK).
+# -----------------------------------------------------------------------------
+
+[board]
+description = "BeagleBoard.org BeaglePlay (TI AM625, 4x Cortex-A53)"
+soc         = "am62x"                # soc/am62x/soc.toml
+nova_board  = "ti_am62x"             # NOVA's BOARD= value (upstream NOVA)
+
+# RAM: 2 GiB at 0x8000_0000 (k3-am625-beagleplay.dts), without what the boot
+# firmware and Linux's device tree reserve inside it:
+#   0x9CA0_0000  ramoops (Linux's; 1 MiB)
+#   0x9DB0_0000  the WKUP R5F's DMA memory (the DM firmware; 12 MiB)
+#   0x9E78_0000  TF-A (512 KiB)
+#   0x9E80_0000  OP-TEE (24 MiB)
+# And one more, U-Boot's: bootm copies the board's device tree to just below
+# 0x9000_0000, the top of its 256 MiB bootm_size window ("Loading Device Tree
+# to 000000008fff3000", board run 2027-01-01). A guest image there is
+# overwritten after U-Boot loaded it (its checksum then fails in the VMM), so
+# the 16 MiB below 0x9000_0000 are left out too.
+# So three banks: below 0x8F00_0000, 0x9000_0000-0x9C80_0000 (U-Boot's bdinfo
+# reserves from 0x9C80_0000 for 56 MiB, over the firmware's areas), and from
+# 0xA000_0000 to the end (U-Boot also keeps 0xF7EC_8240 and up for itself).
+[[board.ram]]
+base = 0x8000_0000
+size = 0x0F00_0000
+
+[[board.ram]]
+base = 0x9000_0000
+size = 0x0C80_0000
+
+[[board.ram]]
+base = 0xA000_0000
+size = 0x6000_0000
+
+# The debug UART on the BeaglePlay's 3-pin header (3.3 V, 115200 8N1):
+# MAIN UART0, the SoC's console UART (soc/am62x/soc.toml).
+[uart.main_uart0]
+
+# QEMU has no AM62x machine: this board is tested on hardware only.

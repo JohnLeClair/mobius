@@ -11,16 +11,16 @@ This repository is the **Möbius SDK**: what you need to build a boot image
 for your board from **your own guest OS images** and a TOML configuration,
 using prebuilt Möbius binaries. It contains no Möbius hypervisor source code.
 
-**Status: release 0.3.0** (2026-12-31): release archives for the ZCU102, the
-Raspberry Pi 4B and the Raspberry Pi 5, in this repository:
-[`releases/v0.3.0/`](releases/v0.3.0/) (with `SHA256SUMS` and the
-[release notes](releases/v0.3.0/RELEASE-NOTES.md)). New in 0.3.0: on the
-Raspberry Pi 5, a Linux VM owns **RP1** (the Ethernet, the USB ports and the
-40-pin header's GPIO, I2C and SPI), and on the ZCU102 a VM owns **your IP in
-the PL (FPGA)**, with its DMA behind the SMMU
-([docs/passthrough.md](docs/passthrough.md)). The Möbius binaries are for
-**evaluation**: you may use, copy and share them to try out and evaluate
-Möbius (their `LICENSES/README.txt`). Releases 0.2.0 and 0.1.0 are still in
+**Status: release 0.4.0** (2027-01-01): release archives for the ZCU102, the
+Raspberry Pi 4B, the Raspberry Pi 5, the **BeaglePlay** (TI AM625) and QEMU's
+virt machine, in this repository: [`releases/v0.4.0/`](releases/v0.4.0/)
+(with `SHA256SUMS` and the [release notes](releases/v0.4.0/RELEASE-NOTES.md)).
+New in 0.4.0: the **TI AM62x**, first on the BeaglePlay
+([docs/boot-beagleplay.md](docs/boot-beagleplay.md)), with a **virtual
+GICv3** for its VMs; and QEMU's generic **virt** machine as a board, with a
+GICv2 or a GICv3. The Möbius binaries are for **evaluation**: you may use,
+copy and share them to try out and evaluate Möbius (their
+`LICENSES/README.txt`). Earlier releases are still in
 [`releases/`](releases/). The Docker image will follow.
 
 ## Quick start: two VMs in QEMU, no board needed
@@ -28,7 +28,7 @@ Möbius (their `LICENSES/README.txt`). Releases 0.2.0 and 0.1.0 are still in
 ```bash
 sudo apt install qemu-system-arm device-tree-compiler u-boot-tools
 git clone https://github.com/JohnLeClair/Mobius.git && cd Mobius
-./mobius-build --config examples/zcu102-two-vms.toml --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz
+./mobius-build --config examples/zcu102-two-vms.toml --release releases/v0.4.0/mobius-zcu102-0.4.0.tar.gz
 ./mobius-run-qemu examples/zcu102-two-vms.itb
 ```
 
@@ -56,7 +56,7 @@ install, and the kernel options and Buildroot settings to add in
 `menuconfig`. Copy the two files to `examples/images/linux/`, then:
 
 ```bash
-./mobius-build --config examples/zcu102-two-linux.toml --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz
+./mobius-build --config examples/zcu102-two-linux.toml --release releases/v0.4.0/mobius-zcu102-0.4.0.tar.gz
 ./mobius-run-qemu examples/zcu102-two-linux.itb
 ```
 
@@ -83,7 +83,7 @@ has cores. `examples/<board>-shared-core.toml` puts freertos0 and freertos1
 on core 1 (from release 0.3.0):
 
 ```bash
-./mobius-build --config examples/zcu102-shared-core.toml --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz
+./mobius-build --config examples/zcu102-shared-core.toml --release releases/v0.4.0/mobius-zcu102-0.4.0.tar.gz
 ./mobius-run-qemu examples/zcu102-shared-core.itb
 ```
 
@@ -159,7 +159,7 @@ Then:
 ```bash
 export IMAGES=/path/to/your/images          # the examples use $IMAGES/...
 ./mobius-build --config examples/zcu102-two-vms.toml \
-               --release mobius-zcu102-0.3.0.tar.gz \
+               --release mobius-zcu102-0.4.0.tar.gz \
                --fdt system.dtb --out my-system.itb
 ```
 

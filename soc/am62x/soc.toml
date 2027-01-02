@@ -1,0 +1,55 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# TI AM62x (AM625: BeaglePlay, SK-AM62): 4x Cortex-A53, GIC-500 (GICv3),
+# 16550 UARTs.
+#
+# SoC data for tools/novacfg.py: what is the same on every AM62x board. A
+# board (board/<name>/board.toml) names it with soc = "am62x"; novacfg reads
+# this file first and the board's on top of it. The UART driver is
+# drivers/uart/ns16550/. Booting a BeaglePlay: docs/boot-beagleplay.md (the SDK).
+#
+# Values from Linux's device tree (k3-am62.dtsi, k3-am62-main.dtsi,
+# k3-am625.dtsi). NOVA's board file is NOVA/inc/aarch64/board_ti_am62x.hpp
+# (BOARD=ti_am62x, upstream NOVA). Not yet run on a board: facts marked
+# (verify) are checked in the first board run.
+# -----------------------------------------------------------------------------
+
+[soc]
+description = "TI AM62x"
+cpus        = 4                      # Cortex-A53 cores (MPIDR 0x0-0x3; the AM623 and AM620 have fewer)
+cpu         = "cortex-a53"           # compiler -mtune/-mcpu, and the guests' DT cpu compatible "arm,<cpu>"
+gic         = "gicv3"                # a GICv3 SoC: guests get the VMM's virtual GICv3 (vplat_gicv3.h)
+standalone  = false                  # no Vitis standalone BSP for this SoC
+uart_driver = "ns16550"              # drivers/uart/ns16550/
+
+# The GIC-500 is a GICv3 (GICD 0x0180_0000, GICR 0x0188_0000), so an AM62x
+# board's guests get the virtual GICv3 (include/mobius/vplat_gicv3.h): build
+# their FreeRTOS images with TARGET=vplat-gicv3-16M. (The A53 cluster's own
+# memory-mapped CPU interface is listed too: GICV 0x1_0002_0000, below. Only
+# a board that sets gic = "gicv2", for the path A experiment, uses it.)
+[gic]
+gicv_page0 = 0x1_0002_0000
+gicv_page1 = 0x1_0002_1000
+
+# Physical UARTs (16550, uart_ns16550.c): register block and RX interrupt
+# (GIC INTID, level-triggered). MAIN UART0 is the console of TI's boot
+# firmware, U-Boot and NOVA (its board file) on AM62x boards: SPI 178 =
+# INTID 210. MAIN UART1 belongs to the TI-SCI firmware (TIFS): not listed.
+[uart.main_uart0]
+phys  = 0x0280_0000
+intid = 210
+
+# CPU ID registers as guests read them (trapped by NOVA, answered by the VMM;
+# unlisted registers read as 0): as for the ZynqMP's Cortex-A53, but with the
+# GIC system registers. EL0/EL1 AArch64, FP + AdvSIMD, the crypto extensions
+# (the AM62x's A53 has them: verify), no PMU, 2 breakpoints / 2 watchpoints.
+[cpu.id_regs]
+ID_AA64PFR0_EL1  = 0x0000_0000_0100_0011  # EL0 + EL1 AArch64, FP + AdvSIMD, GICv3 system registers
+ID_AA64PFR1_EL1  = 0
+ID_AA64DFR0_EL1  = 0x0000_0000_0010_1006  # Armv8.0 debug, 2 BRPs, 2 WRPs, no PMU
+ID_AA64DFR1_EL1  = 0
+ID_AA64ISAR0_EL1 = 0x0000_0000_0001_1120  # AES + PMULL, SHA1, SHA256, CRC32
+ID_AA64ISAR1_EL1 = 0
+ID_AA64MMFR0_EL1 = 0x0000_0000_0000_1122  # 40-bit PA, 16-bit ASID, mixed endian, 4K + 64K granules
+ID_AA64MMFR1_EL1 = 0
+ID_AA64MMFR2_EL1 = 0

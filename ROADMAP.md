@@ -19,9 +19,9 @@ A box is ticked when the feature has run on that board, not just built.
 | **Boot** | | | | | |
 | UEFI boot | | ⬜ | ⬜ | | |
 | **Virtual devices** | | | | | |
-| virtio-console | ✅ | ✅ | ✅ | 🔜 | ⬜ |
-| virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ | 🔜 | ⬜ |
-| Virtual network adapters (virtio-net) between VMs | ✅ | ✅ | ✅ | 🔜 | ⬜ |
+| virtio-console | ✅ | ✅ | ✅ | ✅ | ⬜ |
+| virtio-vsock (virtual sockets between VMs) | ✅ | ✅ | ✅ | ✅ | ⬜ |
+| Virtual network adapters (virtio-net) between VMs | ✅ | ✅ | ✅ | ✅ | ⬜ |
 | Virtual network adapters to the board's network | ✅ | ✅ | ⬜ ¹ | ⬜ | ⬜ |
 | **CPUs** | | | | | |
 | VMs with more than one core | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ |
@@ -135,8 +135,8 @@ example Ubuntu's `qemu-system-arm` package), no vendor tools.
 |---|:-:|
 | `mobius-run-qemu`: run a Möbius image in QEMU | ✅ |
 | ZCU102 releases in QEMU's ZCU102 model | ✅ |
-| `qemu-virt` board: QEMU's generic `virt` machine (GICv2) | 🔜 |
-| `qemu-virt-gicv3` board: `virt` with a GICv3 | 🔜 ⁵ |
+| `qemu-virt` board: QEMU's generic `virt` machine (GICv2) | ✅ |
+| `qemu-virt-gicv3` board: `virt` with a GICv3 | ✅ ⁵ |
 
 ⁵ With Möbius's virtual GICv3, the same as the TI AM62x boards' VMs get.
 

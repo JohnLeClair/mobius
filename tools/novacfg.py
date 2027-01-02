@@ -48,19 +48,27 @@ SOC_ROOT = os.path.join(REPO_ROOT, "soc")
 
 # Board + SoC data (board/<board>/board.toml, soc/<soc>/soc.toml), filled in by load_board()
 UARTS = {}                       # name -> {"phys", "intid", "qemu_serial"}
-GUEST_GICD = GUEST_GICC = 0      # guest-physical GIC distributor (emulated) / CPU interface (GICV)
+GUEST_GICD = GUEST_GICC = 0      # guest-physical GIC distributor (emulated) / CPU interface (GICV) or GICR
+GUEST_GICC_SIZE = 0x2000         # VPLAT_GICC_SIZE of the board's GIC generation
 
 # The Mobius virtual platform: the guest-physical addresses of what the VMM
 # emulates or maps for every VM, per GIC generation. It is the same on every
 # board of that generation, so a VM image runs on any of them. (The addresses
 # are the ZynqMP's, where Mobius started; vm.console.virtio_addr / virtio_irq
-# and vm.memory stay per VM.) "gicv3" (e.g. the TI AM62x: no GICV to map) needs
-# a virtual GICv3 in the VMM first: docs/rpi4-study.md.
+# and vm.memory stay per VM.) "gicv3": the VMM's virtual GICv3 (e.g. QEMU's
+# virt machine with gic-version=3; the TI AM62x: include/mobius/vplat_gicv3.h):
+# the guest's redistributor (128 KiB) is where a GICv2 guest has its GICC, and
+# everything else is the same.
 VPLAT = {
     "gicv2": {"gicd": 0xF901_0000, "gicc": 0xF902_0000, "uart": 0xFF00_0000,
               "virtio": 0xA000_0000, "virtio_irq": 80, "vsock": 0xA000_1000, "vsock_irq": 81,
               "vnic": 0xA000_2000, "vnic_irq": 82, "vnic_max": 2},
+    "gicv3": {"gicd": 0xF901_0000, "gicc": 0xF902_0000, "uart": 0xFF00_0000,
+              "virtio": 0xA000_0000, "virtio_irq": 80, "vsock": 0xA000_1000, "vsock_irq": 81,
+              "vnic": 0xA000_2000, "vnic_irq": 82, "vnic_max": 2},
 }
+# The guest's GICC (GICv2: 8 KiB of the core's GICV) or GICR (GICv3: RD_base + SGI_base)
+VPLAT_GICC_SIZE = {"gicv2": 0x2000, "gicv3": 0x20000}
 # The same values as the guests see them: include/mobius/vplat_<gen>.h (checked by check_vplat_header)
 VPLAT_HEADER_KEYS = {"gicd": "MOBIUS_VPLAT_GICD", "gicc": "MOBIUS_VPLAT_GICC", "uart": "MOBIUS_VPLAT_UART",
                      "virtio": "MOBIUS_VPLAT_VIRTIO", "virtio_irq": "MOBIUS_VPLAT_VIRTIO_IRQ",
@@ -320,6 +328,20 @@ def linux_dts(c, v):
     def cells(x):
         return f"{x >> 32:#x} {x & 0xffffffff:#x}"
     spi = v["virtio_irq"] - 32
+    if c["bd"]["gic"] == "gicv3":
+        # The VMM's virtual GICv3: its distributor and the vCPU's redistributor; the CPU interface
+        # is the ICC system registers. GICv3 PPIs take no CPU mask (bits 15:8).
+        timer_irqs = "<1 13 0x8>, <1 14 0x8>, <1 11 0x8>, <1 10 0x8>"
+        gic_node = (f"\tgic: interrupt-controller@{GUEST_GICD:x} {{   /* emulated distributor and redistributor */\n"
+                    f'\t\tcompatible = "arm,gic-v3";\n\t\t#interrupt-cells = <3>;\n\t\t#address-cells = <0>;\n'
+                    f"\t\tinterrupt-controller;\n"
+                    f"\t\treg = <{cells(GUEST_GICD)} 0x0 0x10000>, <{cells(GUEST_GICC)} 0x0 0x20000>;\n\t}};")
+    else:
+        timer_irqs = "<1 13 0xf08>, <1 14 0xf08>, <1 11 0xf08>, <1 10 0xf08>"
+        gic_node = (f"\tgic: interrupt-controller@{GUEST_GICD:x} {{   /* emulated distributor, the core's GICV as CPU interface */\n"
+                    f'\t\tcompatible = "arm,gic-400";\n\t\t#interrupt-cells = <3>;\n\t\t#address-cells = <0>;\n'
+                    f"\t\tinterrupt-controller;\n"
+                    f"\t\treg = <{cells(GUEST_GICD)} 0x0 0x1000>, <{cells(GUEST_GICC)} 0x0 0x2000>;\n\t}};")
     vsock_node = ""
     if v["vsock_cid"]:
         vp = VPLAT[c["bd"]["gic"]]
@@ -394,16 +416,10 @@ def linux_dts(c, v):
 
 	timer {{                                /* the guest uses the virtual timer (PPI 11 = INTID 27) */
 		compatible = "arm,armv8-timer";
-		interrupts = <1 13 0xf08>, <1 14 0xf08>, <1 11 0xf08>, <1 10 0xf08>;
+		interrupts = {timer_irqs};
 	}};
 
-	gic: interrupt-controller@{GUEST_GICD:x} {{   /* emulated distributor, the core's GICV as CPU interface */
-		compatible = "arm,gic-400";
-		#interrupt-cells = <3>;
-		#address-cells = <0>;
-		interrupt-controller;
-		reg = <{cells(GUEST_GICD)} 0x0 0x1000>, <{cells(GUEST_GICC)} 0x0 0x2000>;
-	}};
+{gic_node}
 
 	virtio_console: virtio_mmio@{v['virtio_gpa']:x} {{   /* port 0 log -> hvc0, port 1 shell -> hvc1 */
 		compatible = "virtio,mmio";
@@ -663,7 +679,7 @@ def device_dts(d):
 
 def load_board(name):
     """Read board/<name>/board.toml (name may also be one of a board's aliases) and its SoC's soc.toml."""
-    global GUEST_GICD, GUEST_GICC
+    global GUEST_GICD, GUEST_GICC, GUEST_GICC_SIZE
     found = None
     for d in boards():
         with open(os.path.join(BOARD_ROOT, d, "board.toml"), "rb") as f:
@@ -679,7 +695,7 @@ def load_board(name):
     try:
         known(bt, w, ("board", "gic", "uart", "qemu", "cpu", "device"))
         b = table(bt, "board", w, required=True)
-        known(b, f"{w} [board]", ("description", "soc", "nova_board", "aliases", "cpus", "cpu", "ram"))
+        known(b, f"{w} [board]", ("description", "soc", "nova_board", "aliases", "cpus", "cpu", "ram", "gic"))
         soc = string(need(b, "soc", w), f"{w} board.soc")
         st = load_soc(soc, w)
         sw = f"soc/{soc}/soc.toml"
@@ -689,11 +705,11 @@ def load_board(name):
         hw = merge({k: st[k] for k in ("gic", "uart", "cpu", "device") if k in st},
                    {k: bt[k] for k in ("gic", "uart", "cpu", "device") if k in bt})
         w = f"{w} + {sw}"
-        gen = string(s.get("gic", "gicv2"), f"{sw} soc.gic")
+        # The guests' GIC: the SoC's, or the board's (e.g. QEMU's virt machine runs either)
+        gen = string(b.get("gic", s.get("gic", "gicv2")), f"{w} gic")
         if gen not in VPLAT:
-            raise ConfigError(f"soc.gic '{gen}': no virtual platform for it yet "
-                              f"(supported: {', '.join(VPLAT)}; a GICv3 SoC needs a virtual GICv3, docs/rpi4-study.md)")
-        g = table(hw, "gic", w, required=True)
+            raise ConfigError(f"gic '{gen}': no virtual platform for it (supported: {', '.join(VPLAT)})")
+        g = table(hw, "gic", w, required=gen == "gicv2")      # GICv2: the core's GICV pages, mapped
         known(g, f"{w} [gic]", ("gicv_page0", "gicv_page1"))
         bd = {"dir": d, "soc": soc, "description": string(b.get("description", d), f"{w} board.description"),
               "soc_description": string(s.get("description", soc), f"{sw} soc.description"),
@@ -704,8 +720,8 @@ def load_board(name):
               "standalone": boolean(s.get("standalone", False), f"{sw} soc.standalone"),
               "uart_driver": string(need(s, "uart_driver", sw), f"{sw} soc.uart_driver"),
               "ram": b.get("ram", []),
-              "gicv0": addr(need(g, "gicv_page0", w), f"{w} gic.gicv_page0"),
-              "gicv1": addr(need(g, "gicv_page1", w), f"{w} gic.gicv_page1"),
+              "gicv0": addr(need(g, "gicv_page0", w), f"{w} gic.gicv_page0") if gen == "gicv2" else 0,
+              "gicv1": addr(need(g, "gicv_page1", w), f"{w} gic.gicv_page1") if gen == "gicv2" else 0,
               "guest_uart": VPLAT[gen]["uart"],
               "iommu": load_iommu(st.get("iommu"), sw), "pl": load_pl(st.get("pl"), sw)}
         # In the Mobius sources the driver must exist; the SDK has prebuilt binaries instead
@@ -716,6 +732,7 @@ def load_board(name):
             raise ConfigError(f"{w}: cpu '{bd['cpu']}' is not a CPU name like cortex-a53")
         GUEST_GICD = VPLAT[gen]["gicd"]
         GUEST_GICC = VPLAT[gen]["gicc"]
+        GUEST_GICC_SIZE = VPLAT_GICC_SIZE[gen]
         UARTS.clear()
         for un, u in table(hw, "uart", w, required=True).items():
             known(u, f"{w} [uart.{un}]", ("phys", "intid", "qemu_serial"))
@@ -731,10 +748,11 @@ def load_board(name):
             bd["id_regs"].append((rn, integer(rv, f"{w} cpu.id_regs.{rn}")))
         bd["devices"] = load_devices(table(hw, "device", w), w)
         q = table(bt, "qemu", w)
-        known(q, f"{w} [qemu]", ("machine", "memory", "sd_drive"))
+        known(q, f"{w} [qemu]", ("machine", "memory", "sd_drive", "args"))
         bd["qemu_machine"] = string(q.get("machine", ""), f"{w} qemu.machine")
         bd["qemu_memory"] = string(q.get("memory", "1G"), f"{w} qemu.memory")
         bd["qemu_sd_drive"] = string(q.get("sd_drive", ""), f"{w} qemu.sd_drive")
+        bd["qemu_args"] = string(q.get("args", ""), f"{w} qemu.args")      # more QEMU options, e.g. -cpu
     except ConfigError as e:
         raise ConfigError(f"board '{d}': {e}")
     return bd
@@ -867,6 +885,8 @@ def check_vplat_header(gen):
     defs = {m.group(1): int(m.group(2), 0)
             for m in re.finditer(r"^#define\s+(\w+)\s+(0x[0-9a-fA-F]+|\d+)\b", text, re.M)}
     for key, name in VPLAT_HEADER_KEYS.items():
+        if gen == "gicv3" and key == "gicc":
+            name = "MOBIUS_VPLAT_GICR"                  # GICv3: the redistributor is there
         if defs.get(name) != VPLAT[gen][key]:
             raise ConfigError(f"{path}: {name} is {defs.get(name)!r}, but VPLAT['{gen}']['{key}'] in "
                               f"tools/novacfg.py is {VPLAT[gen][key]:#x}: make them agree")
@@ -941,7 +961,7 @@ def validate(c):
 
         # Guest-physical layout: RAM must not collide with emulated devices
         gdev = [("virtual UART", v["con_gpa"], page), ("virtio-console", v["virtio_gpa"], page),
-                ("vGICD", GUEST_GICD, 0x10000), ("vGICC", GUEST_GICC, 0x2000)]
+                ("vGICD", GUEST_GICD, 0x10000), ("vGICC/vGICR", GUEST_GICC, GUEST_GICC_SIZE)]
         if v["vsock_cid"]:
             gdev.append(("virtio-vsock", vp["vsock"], page))
             if v["virtio_gpa"] == vp["vsock"]:
@@ -949,9 +969,10 @@ def validate(c):
         for name, base, sz in gdev:
             if overlap(base, sz, v["gpa"], v["size"]):
                 raise ConfigError(f"{w}: guest RAM overlaps the guest {name} at {base:#x}")
-        if overlap(v["con_gpa"], page, GUEST_GICD, 0x20000):
+        if overlap(v["con_gpa"], page, GUEST_GICD, GUEST_GICC + GUEST_GICC_SIZE - GUEST_GICD):
             raise ConfigError(f"{w}: console.guest_addr collides with the guest GIC")
-        if overlap(v["virtio_gpa"], page, GUEST_GICD, 0x20000) or v["virtio_gpa"] == v["con_gpa"]:
+        if overlap(v["virtio_gpa"], page, GUEST_GICD, GUEST_GICC + GUEST_GICC_SIZE - GUEST_GICD) or \
+                v["virtio_gpa"] == v["con_gpa"]:
             raise ConfigError(f"{w}: console.virtio_addr collides with the virtual UART or the guest GIC")
 
     # Virtual sockets: unique CIDs; a link exists if both ends allow it (no peers list = every vsock VM)
@@ -1098,11 +1119,13 @@ def validate(c):
     mobius_pages = [(f"UART {u} (vmm.console)", UARTS[u]["phys"] & ~0xFFF, page) for u in {c["vmm_console"]} if u in UARTS]
     if c["gdb"] in UARTS:
         mobius_pages.append((f"UART {c['gdb']} (debug.gdb)", UARTS[c["gdb"]]["phys"] & ~0xFFF, page))
-    mobius_pages += [("GICV page 0", c["bd"]["gicv0"], page), ("GICV page 1", c["bd"]["gicv1"], page)]
+    if c["bd"]["gic"] == "gicv2":
+        mobius_pages += [("GICV page 0", c["bd"]["gicv0"], page), ("GICV page 1", c["bd"]["gicv1"], page)]
     for v in c["vms"]:
         w = v["where"]
         guest = [("RAM (memory.guest_base + size)", v["gpa"], v["size"]), ("virtual UART", v["con_gpa"], page),
-                 ("virtio-console", v["virtio_gpa"], page), ("vGICD", GUEST_GICD, 0x10000), ("vGICC", GUEST_GICC, 0x2000)]
+                 ("virtio-console", v["virtio_gpa"], page), ("vGICD", GUEST_GICD, 0x10000),
+                 ("vGICC/vGICR", GUEST_GICC, GUEST_GICC_SIZE)]
         if v["vsock_cid"]:
             guest.append(("virtio-vsock", vp["vsock"], page))
         guest += [(f"network adapter vnic[{k}]", n["gpa"], page) for k, n in enumerate(v["vnics"])]
@@ -1214,6 +1237,7 @@ GDB_PORT        ?= {c['gdb_port']}
 QEMU_MACHINE    := {c['bd']['qemu_machine']}
 QEMU_MEMORY     := {c['bd']['qemu_memory']}
 QEMU_SD_DRIVE   := {c['bd']['qemu_sd_drive']}
+QEMU_EXTRA      := {c['bd']['qemu_args']}
 QEMU_SERIAL      = {' '.join('-serial ' + x for x in ser)}
 NOVA_PHYS       := {c['nova_addr']:#x}
 BOOT_IMAGE_PHYS := {c['image_addr']:#x}
@@ -1269,7 +1293,10 @@ def config_dts(c, src):
     if c["gdb"] in UARTS:
         t += (f'\tgdb {{\n\t\tuart = "{c["gdb"]}";\n'
               f'\t\tvm = "{names[c["gdb_vm"]]}";\n\t}};\n\n')
-    t += f"\tgic {{\n\t\tgicv = {u64(c['bd']['gicv0'], c['bd']['gicv1'])};   /* GICV page 0, page 1 */\n\t}};\n\n"
+    if c["bd"]["gic"] == "gicv3":
+        t += "\tgic {\n\t\tversion = <3>;   /* a virtual GICv3: no GICV to map */\n\t};\n\n"
+    else:
+        t += f"\tgic {{\n\t\tgicv = {u64(c['bd']['gicv0'], c['bd']['gicv1'])};   /* GICV page 0, page 1 */\n\t}};\n\n"
     if c["bd"]["iommu"]:
         t += (f'\tiommu {{\n\t\ttype = "{c["bd"]["iommu"]["type"]}";\n'
               f"\t\tmmio = {u64(c['bd']['iommu']['phys'])};\n\t}};\n\n")

@@ -110,7 +110,8 @@ One subnode per UART of the board, named after it (`uart0`, `uart10`, ...):
 
 | Property | Type | Meaning |
 |---|---|---|
-| `gicv` | 2 × 64-bit | the GIC virtual CPU interface: page 0, page 1 |
+| `version` | u32 | (optional, from 0.4.0) the guests' GIC: `2` (the default) or `3`, a virtual GICv3 emulated by the VMM (distributor and one redistributor per VM, at the virtual platform's addresses: `include/mobius/vplat_gicv3.h`) |
+| `gicv` | 2 × 64-bit | GICv2 only: the GIC virtual CPU interface, page 0 and page 1, mapped as each guest's GICC |
 
 ### `/iommu` (only if the SoC has one: `[iommu]` in its `soc.toml`)
 

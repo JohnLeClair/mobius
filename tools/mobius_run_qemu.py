@@ -103,7 +103,8 @@ def main():
         elif gdb and name == gdb.group(1):
             serial[u["qemu_serial"]] = f"tcp::{a.gdb_port},server,nowait"
 
-    args = [a.qemu, "-M", bd["qemu_machine"], "-m", bd["qemu_memory"], "-nographic", "-no-reboot"]
+    args = [a.qemu, "-M", bd["qemu_machine"], "-m", bd["qemu_memory"], "-nographic", "-no-reboot"] + \
+           bd.get("qemu_args", "").split()
     for s in serial:
         args += ["-serial", s]
     args += loaders

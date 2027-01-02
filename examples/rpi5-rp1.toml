@@ -25,7 +25,7 @@
 # the I2C and SPI driver modules; add i2c-tools for i2cdetect.
 #
 # Build:  ./mobius-build --config examples/rpi5-rp1.toml \
-#             --release releases/v0.3.0/mobius-rpi5-0.3.0.tar.gz \
+#             --release releases/v0.4.0/mobius-rpi5-0.4.0.tar.gz \
 #             --fdt <Buildroot>/output/images/bcm2712-rpi-5-b.dtb --out mobius.itb
 # (From release 0.3.0.) boot.scr: as for examples/rpi5-two-linux.toml.
 #

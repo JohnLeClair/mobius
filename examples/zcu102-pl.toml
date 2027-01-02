@@ -27,7 +27,7 @@
 # (BR2_PACKAGE_LIBGPIOD2, BR2_PACKAGE_LIBGPIOD2_TOOLS) for gpiomon.
 #
 # Build:  ./mobius-build --config examples/zcu102-pl.toml \
-#             --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz --out demo.itb --fdt <board.dtb>
+#             --release releases/v0.4.0/mobius-zcu102-0.4.0.tar.gz --out demo.itb --fdt <board.dtb>
 # (From release 0.3.0.)
 # -----------------------------------------------------------------------------
 

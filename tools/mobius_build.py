@@ -133,6 +133,8 @@ def pick_shim(man, c):
             want.add("passthrough")
         if any(d["edge"] for d in v["devices"]):
             want.add("edge-interrupts")     # e.g. rp1 (MIP0's outputs): a VMM from before 0.3.0 routes them as level
+    if c["bd"]["gic"] == "gicv3":
+        want.add("vgicv3")                  # the virtual GICv3: a VMM from before 0.4.0 has only the GICv2 view
     want.add("virtio-console")
     gdb = c["gdb"] in novacfg.UARTS
     if gdb:

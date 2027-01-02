@@ -1,0 +1,42 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# QEMU's "virt" machine: Cortex-A53 cores (-cpu cortex-a53), a GICv2 or a
+# GICv3 (gic-version=), a PL011 UART. A test platform with no board behind
+# it: the virtual GICv3 (include/mobius/vplat_gicv3.h) was built and tested
+# on it before the TI AM62x. The UART driver is drivers/uart/pl011/.
+#
+# Addresses from QEMU's hw/arm/virt.c (the virt machine's memory map).
+# NOVA's board file is NOVA/inc/aarch64/board_qemu.hpp (BOARD=qemu, upstream
+# NOVA), which lists both GICs' registers.
+# -----------------------------------------------------------------------------
+
+[soc]
+description = "QEMU virt machine"
+cpus        = 4                      # -smp 4 (board.toml, qemu.args)
+cpu         = "cortex-a53"           # -cpu cortex-a53
+gic         = "gicv2"                # gic-version=2: the same virtual platform as the ZynqMP
+standalone  = false
+uart_driver = "pl011"                # drivers/uart/pl011/
+
+# GICv2 (gic-version=2, virtualization=on): GICD 0x0800_0000, GICC 0x0801_0000,
+# GICH 0x0803_0000, GICV 0x0804_0000 (8 KiB), mapped as each guest's GICC.
+[gic]
+gicv_page0 = 0x0804_0000
+gicv_page1 = 0x0804_1000
+
+# The PL011 UART: 0x0900_0000, SPI 1 = INTID 33. QEMU's first -serial.
+[uart.uart0]
+phys  = 0x0900_0000
+intid = 33
+
+# CPU ID registers as guests read them: as for the ZynqMP's Cortex-A53.
+[cpu.id_regs]
+ID_AA64PFR0_EL1  = 0x0000_0000_0000_0011  # EL0 + EL1 AArch64, FP + AdvSIMD, no GIC sysregs
+ID_AA64PFR1_EL1  = 0
+ID_AA64DFR0_EL1  = 0x0000_0000_0010_1006  # Armv8.0 debug, 2 BRPs, 2 WRPs, no PMU
+ID_AA64DFR1_EL1  = 0
+ID_AA64ISAR0_EL1 = 0x0000_0000_0001_1120  # AES + PMULL, SHA1, SHA256, CRC32
+ID_AA64ISAR1_EL1 = 0
+ID_AA64MMFR0_EL1 = 0x0000_0000_0000_1122  # 40-bit PA, 16-bit ASID, mixed endian, 4K + 64K granules
+ID_AA64MMFR1_EL1 = 0
+ID_AA64MMFR2_EL1 = 0

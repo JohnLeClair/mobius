@@ -16,7 +16,7 @@
 # From release 0.3.0 (core sharing).
 #
 # Build:  ./mobius-build --config examples/rpi4b-shared-core.toml \
-#             --release releases/v0.3.0/mobius-rpi4b-0.3.0.tar.gz --out demo.itb [--fdt <board.dtb>]
+#             --release releases/v0.4.0/mobius-rpi4b-0.4.0.tar.gz --out demo.itb [--fdt <board.dtb>]
 #
 # Addresses are host-physical unless stated otherwise.
 # Sizes are integers (bytes) or strings with a K / M / G suffix, e.g. "16M".

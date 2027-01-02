@@ -16,7 +16,7 @@
 # root file system, from the same Buildroot tree, goes on the card.
 #
 # Build:  ./mobius-build --config examples/zcu102-sd-root.toml \
-#             --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz \
+#             --release releases/v0.4.0/mobius-zcu102-0.4.0.tar.gz \
 #             --fdt <board.dtb> --out mobius.itb
 # (From release 0.3.0.)
 # -----------------------------------------------------------------------------

@@ -31,7 +31,7 @@
 # Pass-through: docs/passthrough.md.
 #
 # Build:  ./mobius-build --config examples/zcu102-gateway.toml \
-#             --release releases/v0.3.0/mobius-zcu102-0.3.0.tar.gz --out demo.itb --fdt <board.dtb>
+#             --release releases/v0.4.0/mobius-zcu102-0.4.0.tar.gz --out demo.itb --fdt <board.dtb>
 #
 # Host-physical layout (low 2 GiB DDR bank; mobius-build checks that nothing overlaps):
 #   0x1000_0000  boot image mobius.bin (shim + NOVA + VMM)   16 MiB reserve

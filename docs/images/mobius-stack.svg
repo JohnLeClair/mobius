@@ -99,6 +99,6 @@
       <text x="847" y="578" font-size="12" fill="#475569">passed through to VMs</text>
     </g>
 
-    <text x="540" y="626" font-size="12" fill="#64748b">ZCU102 · Raspberry Pi 4B · Raspberry Pi 5 · BeaglePlay (TI AM625) · QEMU virt</text>
+    <text x="540" y="626" font-size="12" fill="#64748b">Xilinx Zynq UltraScale+ · Raspberry Pi 4B · Raspberry Pi 5 · BeaglePlay (TI AM625) · QEMU virt</text>
   </g>
 </svg>

@@ -66,10 +66,11 @@ Compute Module 4 and TI AM62x boards.
 ZCU102; the release archive is built for it (`mobius-zcu102`).
 ⁹ The AM62x (four Cortex-A53 cores) has a GICv3 interrupt controller, so
 its VMs get Möbius's virtual GICv3: Linux sees an `arm,gic-v3`, and FreeRTOS
-images are built for the GICv3 flavor of the virtual platform. Run on the
-BeaglePlay (AM625, a GP part) with its own boot chain (U-Boot at EL2): FreeRTOS
-VMs, Linux VMs, and two Linux VMs with vsock and a virtual network between
-them. Its clocks and power go through TI's system firmware (TI-SCI), which the
+images are built for the GICv3 flavor of the virtual platform. In release
+0.4.0, for the BeaglePlay (AM625, a GP part; `mobius-beagleplay`,
+docs/boot-beagleplay.md), with the board's own boot chain (U-Boot at EL2):
+FreeRTOS VMs, Linux VMs, and two Linux VMs with vsock and a virtual network
+between them ran on it. Its clocks and power go through TI's system firmware (TI-SCI), which the
 boot firmware sets up for the VMs' devices, as on the Zynq UltraScale+. It
 has no PCIe.
 ¹⁰ HS (high-security) AM62x parts boot only images signed with the
@@ -149,16 +150,21 @@ example Ubuntu's `qemu-system-arm` package), no vendor tools.
 the board's GIC, UARTs and memory map, so the very same ZCU102 release and
 image run in QEMU and on the board.
 
-**`qemu-virt` board.** QEMU's generic `virt` machine, in every QEMU on Linux,
-macOS and Windows, as a board of its own with its own release archive. It is
+**`qemu-virt` board.** In release 0.4.0 (`mobius-qemu-virt`,
+`examples/qemu-virt-two-vms.toml`). QEMU's generic `virt` machine, in every
+QEMU on Linux, macOS and Windows, as a board of its own with its own release
+archive. It is
 the stand-in for the Raspberry Pi boards (QEMU has no usable model of them):
 guests are built for the Möbius virtual platform, so a FreeRTOS or Linux VM
 tested on `qemu-virt` runs unchanged on a Raspberry Pi 4B or 5; only the
 board section and addresses of the configuration differ. The RAM size is
 yours to choose.
 
-**`qemu-virt-gicv3` board.** The same with a GICv3: the stand-in for the TI
-AM62x boards, which QEMU doesn't model either.
+**`qemu-virt-gicv3` board.** In release 0.4.0 (`mobius-qemu-virt-gicv3`,
+`examples/qemu-virt-gicv3-two-vms.toml`). The same with a GICv3: the
+stand-in for the TI AM62x boards, which QEMU doesn't model either. Its
+guests are built for the GICv3 flavor of the virtual platform, as the
+BeaglePlay's are.
 
 ## What each feature means
 
@@ -205,8 +211,9 @@ other VMs keep their own cores. Linux in the VM starts its other CPUs the
 usual way (PSCI), and its CPUs send each other interrupts through the
 virtual GIC. The configuration says which cores each VM gets.
 
-**Several VMs sharing a core.** Done on all three boards; it comes with
-the next release after 0.2.0 (`examples/<board>-shared-core.toml`).
+**Several VMs sharing a core.** Done on the Zynq UltraScale+ and both
+Raspberry Pis, in release 0.3.0 (`examples/<board>-shared-core.toml`); on
+the TI AM62x it is still to try.
 Before, each VM had a core of its own, so a board ran at most as many VMs
 as it has cores (less the one Möbius uses). Now several VMs can run on the
 same core, taking turns: the NOVA microhypervisor's scheduler runs them by

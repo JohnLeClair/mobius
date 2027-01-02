@@ -5,9 +5,10 @@
 
 Möbius is a hypervisor for Arm boards, built on the
 [NOVA microhypervisor](https://github.com/udosteinberg/NOVA). It splits a
-board into isolated virtual machines, each on a CPU core (VMs may share one): FreeRTOS, bare-metal
-and Linux guests run side by side, each with its own VMM, a shared serial
-console, and optional virtual sockets (vsock) between VMs.
+board into isolated virtual machines, each on a CPU core (VMs may share
+one): FreeRTOS, bare-metal and Linux guests run side by side, each with its
+own VMM, a shared serial console, and optional industry-standard virtual
+networks and virtual sockets (vsock) to communicate between VMs.
 
 <p align="center"><img src="docs/images/mobius-stack.svg" alt="The Möbius stack: guest VMs on top, Möbius Vanguard below them, one VMM per VM and the root task, the NOVA microhypervisor, the board" width="860"></p>
 

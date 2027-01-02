@@ -1,0 +1,66 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# Example: two FreeRTOS VMs -- QEMU's virt machine (board qemu-virt).
+#
+# The same two VMs as examples/zcu102-two-vms.toml, on QEMU's generic virt
+# machine: no board model needed, any standard QEMU. The same images as on the
+# ZCU102 and the Raspberry Pis (the GICv2 flavor of the virtual platform).
+#
+#   ./mobius-build --config examples/qemu-virt-two-vms.toml \
+#       --release releases/v0.4.0/mobius-qemu-virt-0.4.0.tar.gz
+#   ./mobius-run-qemu examples/qemu-virt-two-vms.itb
+# (From release 0.4.0.)
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "qemu-virt"              # board/qemu-virt/ (soc/qemu-virt/)
+
+[nova]
+load_addr = 0x7c00_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""
+
+[boot]
+image_addr = 0x4100_0000         # where QEMU places mobius.bin (2 MiB aligned)
+fit_addr   = 0x4400_0000
+fit_size   = "32M"
+
+[vmm]
+console = "uart0"                # the PL011: QEMU's first -serial
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos0.img"   # the FreeRTOS shell and demo tasks
+image_addr = 0x4200_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5000_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true
+
+[[vm]]
+name       = "freertos1"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+image      = "images/freertos1.img"   # the sensor sampler and reporter
+image_addr = 0x4300_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0x5200_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "uart0"
+prefix     = true

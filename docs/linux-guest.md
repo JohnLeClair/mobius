@@ -23,10 +23,12 @@ Start from the stock Buildroot defconfig of your board:
 | Xilinx ZCU102 | `zynqmp_zcu102_defconfig` | Xilinx's linux-xlnx, `xilinx_defconfig` | `examples/zcu102-two-linux.toml` | `mobius-zcu102-0.1.0.tar.gz` |
 | Raspberry Pi 4B | `raspberrypi4_64_defconfig` | the Raspberry Pi kernel, `bcm2711_defconfig` | `examples/rpi4b-two-linux.toml` | `mobius-rpi4b-0.1.0.tar.gz` |
 | Raspberry Pi 5 | `raspberrypi5_defconfig` | the Raspberry Pi kernel, `bcm2712_defconfig` with 4 KiB pages | `examples/rpi5-two-linux.toml` | `mobius-rpi5-0.1.0.tar.gz` |
+| BeaglePlay (TI AM625) | `beagleplay_defconfig` | mainline Linux 6.10, the arm64 `defconfig` | `examples/beagleplay-two-linux.toml` | `mobius-beagleplay-0.4.0.tar.gz` |
 
 A Mobius VM doesn't see the board's devices. It sees the **Mobius virtual
-platform**: a GICv2, the Arm generic timer, PSCI, a virtual UART and virtio
-devices, the same on every board. Mobius writes the VM's device tree. The
+platform**: a GICv2 (a GICv3 on the BeaglePlay, whose SoC has one), the
+Arm generic timer, PSCI, a virtual UART and virtio devices, the same on
+every board. Mobius writes the VM's device tree. The
 board's own drivers in these kernels just stay unused in a VM; what the
 kernel needs on top of its defconfig is the drivers for the virtual
 platform (step 4).

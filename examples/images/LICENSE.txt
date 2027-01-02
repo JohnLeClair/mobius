@@ -7,6 +7,10 @@ Two FreeRTOS applications built as Mobius guest images
   freertos0.img   a shell and a few demo tasks (heartbeat, queue, timer)
   freertos1.img   a sensor sampler and a reporter
 
+built for the GICv2 flavor of the Mobius virtual platform (the ZCU102, the
+Raspberry Pi 4B and 5), and the same two applications built for its GICv3
+flavor (the BeaglePlay) in gicv3/. All four are under the terms below.
+
 What they contain, and under which license:
 
 1. The FreeRTOS kernel, V10.6.1, and its ARM_CA53 port (from AMD Xilinx's

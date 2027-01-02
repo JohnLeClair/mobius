@@ -1,0 +1,79 @@
+# Copyright (c) 2026 John LeClair
+# -----------------------------------------------------------------------------
+# Example: two FreeRTOS VMs -- BeagleBoard.org BeaglePlay (TI AM625).
+# Booting: docs/boot-beagleplay.md.
+#
+# The same two VMs as examples/zcu102-two-vms.toml. The AM62x has a GICv3, so
+# its VMs get the GICv3 flavor of the Mobius virtual platform, and the
+# images are the example applications built for it (examples/images/gicv3/).
+# The console is MAIN UART0 on the BeaglePlay's 3-pin debug header (shared
+# with U-Boot and NOVA), 115200 8N1.
+#
+# Build:  ./mobius-build --config examples/beagleplay-two-vms.toml \
+#             --release releases/v0.4.0/mobius-beagleplay-0.4.0.tar.gz --out mobius.itb --fdt <board.dtb>
+# U-Boot: fatload mmc 1:1 0x90000000 mobius.itb; bootm 0x90000000
+# (From release 0.4.0.)
+#
+# Host-physical layout (RAM from 0x8000_0000; board/beagleplay/board.toml
+# leaves out what U-Boot and the boot firmware use):
+#   0x8800_0000  boot image mobius.bin (shim + NOVA + VMM)   16 MiB reserve
+#   0x8900_0000  freertos0.img area                          2 MiB (vm.image_size)
+#   0x8A00_0000  freertos1.img area                          2 MiB
+#   0x9000_0000  mobius.itb staging area (U-Boot load)       32 MiB (boot.fit_size)
+#   0xA000_0000  freertos0 RAM                               16 MiB
+#   0xA100_0000  freertos1 RAM                               16 MiB
+#   0xF000_0000  NOVA                                        64 MiB
+# -----------------------------------------------------------------------------
+
+[platform]
+board = "beagleplay"             # board/beagleplay/ (soc/am62x/)
+
+[nova]
+load_addr = 0xF000_0000          # NOVA is relocated here: 16 MiB aligned, NOVA owns 64 MiB from here
+cmdline   = ""                   # NOVA's console is MAIN UART0 too (its board file)
+
+[boot]
+image_addr = 0x8800_0000         # where U-Boot places mobius.bin (from the FIT; 2 MiB aligned)
+fit_addr   = 0x9000_0000         # where boot.scr loads mobius.itb
+fit_size   = "32M"
+
+[vmm]
+console = "main_uart0"           # the debug UART (3-pin header), 115200 8N1
+
+[[vm]]
+name       = "freertos0"
+cpu        = 1
+priority   = 64
+budget_ms  = 10
+image      = "images/gicv3/freertos0.img"   # the FreeRTOS shell and demo tasks, GICv3
+image_addr = 0x8900_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0xA000_0000
+size       = "16M"
+guest_base = 0x4000_0000         # the virtual platform: the same guest layout as on the other boards
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "main_uart0"
+prefix     = true
+
+[[vm]]
+name       = "freertos1"
+cpu        = 2
+priority   = 64
+budget_ms  = 10
+image      = "images/gicv3/freertos1.img"   # the sensor sampler and reporter, GICv3
+image_addr = 0x8A00_0000
+image_size = "2M"
+
+[vm.memory]
+phys_base  = 0xA100_0000
+size       = "16M"
+guest_base = 0x4000_0000
+
+[vm.console]
+guest_addr = 0xff00_0000
+backend    = "main_uart0"
+prefix     = true

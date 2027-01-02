@@ -42,7 +42,10 @@ The two guests are the example images in `examples/images/`
 ([their license](examples/images/LICENSE.txt)). They are built for the
 Möbius virtual platform, so the same two images run on every board:
 `examples/` has the same system for the ZCU102, the Raspberry Pi 4B and
-the Raspberry Pi 5.
+the Raspberry Pi 5. The BeaglePlay (TI AM625, from the next release) has a
+GICv3, and its VMs get the GICv3 flavor of the virtual platform: the same
+two applications, built for it, are in `examples/images/gicv3/`
+([docs/boot-beagleplay.md](docs/boot-beagleplay.md)).
 
 ### With Linux: two Linux VMs on a virtual network
 
@@ -70,7 +73,8 @@ linux0# echo hello | socat - VSOCK-CONNECT:4:5000
 
 `Ctrl-]` `n` shows each network adapter's traffic.
 `examples/rpi4b-two-linux.toml` and `examples/rpi5-two-linux.toml` are the
-same system on the Raspberry Pis.
+same system on the Raspberry Pis, `examples/beagleplay-two-linux.toml` on the
+BeaglePlay.
 
 ### Sharing a core
 
